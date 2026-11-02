@@ -181,8 +181,13 @@ switch these back. To change one, edit the file in your clone.
   Claude Code's default auto-allows them. The model cannot opt a command out of the
   sandbox (`allowUnsandboxedCommands: false`). Under Claude Code's default, it could do
   that and run an allowed command unsandboxed without a prompt. List commands that
-  cannot work sandboxed, such as `docker`, under `sandbox.excludedCommands` in
-  `~/.claude-go/settings.json`. They still ask for permission. On Linux the sandbox needs `bubblewrap` and
+  cannot work sandboxed, such as `docker` or a Slurm client, under
+  `sandbox.excludedCommands` in `~/.claude-go/settings.json`. They still ask for
+  permission unless `permissions.allow` lists them. Claude Code ignores the entries in a
+  project's `.claude/settings*.json` while `allowUnsandboxedCommands` is false, so a
+  project cannot exempt its own commands. A call leaves the sandbox only when every
+  command in it matches an entry and it has no `cd`, `$(...)` or redirect to a file:
+  `sinfo -h 2>/dev/null` runs sandboxed. On Linux the sandbox needs `bubblewrap` and
   `socat`. Without them Claude Code warns and runs Bash unsandboxed, and
   `claude-go-ctl doctor` flags it.
 
@@ -192,8 +197,9 @@ model that is drifting from its instructions is the one least likely to. So the 
 SessionStart hook puts the full text of `skills/claude-go/SKILL.md` in front of the model
 at startup and again after compaction. Resumed sessions keep it in their history. The
 rules cover following CLAUDE.md, treating permission denials as final, stopping before
-destructive or outward-facing actions, keeping secrets, and checking and honestly
-reporting its own work. Edit SKILL.md to change them. `claude-go` refuses `--bare` and
+destructive or outward-facing actions, keeping secrets, checking and honestly
+reporting its own work, and writing to the path it means to (one absolute path per file,
+read back after each write). Edit SKILL.md to change them. `claude-go` refuses `--bare` and
 `--safe-mode`, and `CLAUDE_CODE_SIMPLE` / `CLAUDE_CODE_SAFE_MODE` in the environment,
 because each switches off hooks, plugins and CLAUDE.md.
 
@@ -275,6 +281,9 @@ the proxy and logs every request in full. The test needs `claude` and `python3`,
 LiteLLM, key or network. Run it after any change to `config/claude-settings.json` and after
 upgrading Claude Code. `test/bypass.sh` does the same for bypass mode and the `dontAsk`
 mode that the Gas Town preset uses.
+`test/excluded.sh` checks that `sandbox.excludedCommands` in `~/.claude-go/settings.json`
+still takes a command out of the sandbox under `allowUnsandboxedCommands: false`, that a
+project's list does not, and that an excluded command still needs permission.
 `test/uninstall.sh` runs `install.sh` and `uninstall.sh` in a throwaway HOME with a fake
 `uv`. It checks that `--purge` never deletes a home directory or `~/.claude`, and that
 neither script removes or replaces a LiteLLM that claude-go didn't install.

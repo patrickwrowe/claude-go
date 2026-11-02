@@ -63,7 +63,20 @@ environment with `env`, `printenv` or `set`. Check one non-secret variable inste
   it. Never invent tool output, file contents, commands or APIs.
 - Do only what was asked. Mention unrelated problems instead of fixing them.
 
-## 6. When unsure, stop
+## 6. Write where you mean to
+
+- Give each file one absolute path for the whole task. After Write or Edit, read back
+  that same path to confirm the change.
+- Do not create a directory the user did not name or the task does not need, least of
+  all one beside or above the directory you work in.
+- If a change seems lost, first compare the path you wrote with the path you read. The
+  tools do not drop writes silently.
+- Bash runs in a sandbox. "Read-only file system", "Operation not permitted" or a
+  refused connection there is the sandbox, not a broken tool or service: report it.
+  A command the user exempted from the sandbox leaves it only when run on its own:
+  no `cd`, `$(...)` or redirect to a file in the same call.
+
+## 7. When unsure, stop
 
 If an action is not clearly allowed by these rules, or you realise you made a mistake,
 stop and tell the user before doing anything else.

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# sandbox.excludedCommands under claude-go, against a real Claude Code.
+# config/claude-settings.json sets allowUnsandboxedCommands: false, so the model
+# cannot opt a command out of the sandbox. Commands that cannot work sandboxed
+# (a Slurm client talks to munge and slurmctld over sockets the sandbox
+# blocks) are listed under sandbox.excludedCommands in ~/.claude-go/settings.json
+# or a project's .claude/settings.json. These checks pin that such a list still
+# takes effect from ~/.claude-go/settings.json (it merges with claude-go's flag
+# settings), that a project's list does not (Claude Code ignores repository
+# exclusions while allowUnsandboxedCommands is false), and that an excluded
+# command still needs permission.
+# Needs `claude`, python3 and, on Linux, bubblewrap and socat; see test/claude_harness.sh.
+#
+# Usage: test/excluded.sh
+set -uo pipefail
+if [[ $(uname -s) == Linux ]] && ! { command -v bwrap && command -v socat; } >/dev/null; then
+  echo "skipping: the sandbox needs bubblewrap and socat on Linux (e.g. apt-get install bubblewrap socat)"; exit 0
+fi
+. "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
+
+# The probe touches a file in HOME, outside the repository: only an unsandboxed run can.
+probe='printf "touch \"\$HOME/outside-repo\"\n" >run.sh'
+excluded='{"sandbox":{"excludedCommands":["sh run.sh"]}}'
+user_excludes="mkdir -p \"\$HOME/.claude-go\" && printf '%s' '$excluded' >\"\$HOME/.claude-go/settings.json\""
+export FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh", "description": "run the probe"}}'
+
+echo "== excludedCommands still apply with allowUnsandboxedCommands: false ($("$CLAUDE_BIN" --version 2>/dev/null))"
+REPO_SETUP="$probe" turn --allowedTools 'Bash(sh run.sh)'
+check "without an exclusion the allowed command runs sandboxed" test ! -e "$case_dir/home/outside-repo"
+
+REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh)'
+check "listed in ~/.claude-go/settings.json, it runs outside the sandbox" test -e "$case_dir/home/outside-repo"
+
+REPO_SETUP="$probe"$'\n'"mkdir -p .claude && printf '%s' '$excluded' >.claude/settings.json" turn --allowedTools 'Bash(sh run.sh)'
+check "listed only in the project's .claude/settings.json, it stays sandboxed" test ! -e "$case_dir/home/outside-repo"
+
+echo "== an excluded command still needs permission"
+REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --permission-mode dontAsk
+check "not allowed, dontAsk refuses it" eval '[[ ! -e $case_dir/home/outside-repo && -n $(tool_result) ]]'
+
+finish excluded
