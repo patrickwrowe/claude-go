@@ -1,0 +1,41 @@
+# Tag each new version once ci passes on main, with its CHANGELOG.md section as the release notes.
+# The version is the VERSION file; test/release.sh holds it equal to the changelog's newest
+# release, so a push that does not bump it tags nothing.
+name: release
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+# One at a time and never cancelled, so two merges close together cannot both create a release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  tag:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Tag the declared version, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          version=$(cat VERSION)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is released already"
+            exit 0
+          fi
+          awk -v version="$version" '
+            index($0, "## [" version "]") == 1 { section = 1; next }
+            /^## \[/ { section = 0 }
+            /^\[[^]]+\]: / { section = 0 }
+            section
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+          gh release create "v$version" --target "$HEAD_SHA" --title "v$version" --notes-file notes.md

@@ -4,3 +4,5 @@ env
 .env*
 !config/env.example
 __pycache__/
+# pixi environments
+.pixi/

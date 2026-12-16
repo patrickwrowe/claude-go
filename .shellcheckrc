@@ -1,0 +1,11 @@
+# Follow `.`-sourced files (lib/common.sh, test/claude_harness.sh), relative to the script.
+external-sources=true
+source-path=SCRIPTDIR
+
+# SC2016: single-quoted text here is meant for a later eval, another shell or a fake script.
+# SC2088: a tilde in a quoted string is a message for a person, not a path to expand.
+# SC2015: `test && ok || no` is used only where the middle command (echo, printf) cannot fail.
+# SC2012: the permission check reads `ls -l`, which is the same on Linux and macOS; stat is not.
+# SC2034: values are read through eval strings, ${!name} and the scripts that source a file,
+#         none of which ShellCheck sees. `set -u` catches the opposite mistake at run time.
+disable=SC2016,SC2088,SC2015,SC2012,SC2034
