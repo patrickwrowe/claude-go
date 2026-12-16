@@ -42,8 +42,10 @@ FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh 2>/dev/null", "descr
 REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh 2>/dev/null)'
 check "with a redirect to /dev/null in the same call, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
 
+# Claude Code asks before a shell command creates a file, whatever the allow rules say, so this
+# turn runs in acceptEdits mode: otherwise the probe would never start.
 FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh >out.txt", "description": "run the probe"}}' \
-REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh >out.txt)'
+REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --permission-mode acceptEdits --allowedTools 'Bash(sh run.sh >out.txt)'
 check "with a redirect to a file in the repository, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
 
 echo "== an excluded command still needs permission"
