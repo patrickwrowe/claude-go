@@ -16,10 +16,13 @@ PROXY_PORT="${PROXY_PORT:-4199}"
 # shellcheck source=realclaude.sh
 . "$here/test/realclaude.sh"
 export MOCK_LOG="$work/upstream.jsonl" MOCK_KEY="test-go-key"
-export CLAUDE_GO_ANTHROPIC_BASE="http://127.0.0.1:$MOCK_PORT"
-export CLAUDE_GO_OPENAI_BASE="http://127.0.0.1:$MOCK_PORT/v1"
-export OPENCODE_GO_API_KEY="test-go-key"
-export LITELLM_MASTER_KEY="sk-offline-test"
+# The upstream bases come from cg_load_env, as they do for the real proxy, with
+# the mock standing in for Go's base URL.
+printf 'OPENCODE_GO_API_KEY=test-go-key\nLITELLM_MASTER_KEY=sk-offline-test\n' >"$work/env"; chmod 600 "$work/env"
+export CLAUDE_GO_ENV_FILE="$work/env" OPENCODE_GO_BASE="http://127.0.0.1:$MOCK_PORT"
+# shellcheck source=../lib/common.sh
+. "$here/lib/common.sh"
+cg_load_env || exit 1
 export LITELLM_LOCAL_MODEL_COST_MAP=True
 LITELLM_BIN="${LITELLM_BIN:-$(command -v litellm || echo "$HOME/.local/bin/litellm")}"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || true)}"
@@ -58,7 +61,7 @@ done
 echo "== what reached upstream"
 python3 - "$MOCK_LOG" <<'PY' || fail=1
 import json, sys
-want = {"minimax-m3": "/v1/messages", "kimi-k3.1-pro": "/v1/chat/completions", "gpt-5.6-luna": "/v1/responses"}
+want = {"minimax-m3": "/anthropic/v1/messages", "kimi-k3.1-pro": "/openai/v1/chat/completions", "gpt-5.6-luna": "/openai/v1/responses"}
 rows = [json.loads(l) for l in open(sys.argv[1])]
 ok = True
 for model, path in want.items():

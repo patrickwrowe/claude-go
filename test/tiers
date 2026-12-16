@@ -1,0 +1,7 @@
+# The tests each tier of test/all.sh runs, as test/<name>.sh. test/release.sh
+# checks that every test/*.sh is listed here exactly once.
+hermetic  release catalog pin uninstall secrets lifecycle
+claude    guard settings bypass skill sandbox deny attribution instructions excluded
+offline   offline
+# Sourced by the tests above, never run on their own.
+helpers   claude_harness realclaude

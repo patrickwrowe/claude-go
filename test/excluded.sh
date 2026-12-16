@@ -40,7 +40,7 @@ check "listed only in the project's .claude/settings.json, it stays sandboxed" t
 # command leaves the sandbox only when it is the whole call.
 FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh 2>/dev/null", "description": "run the probe"}}' \
 REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh 2>/dev/null)'
-check "with a redirect to a file in the same call, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
+check "with a redirect to /dev/null in the same call, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
 
 echo "== an excluded command still needs permission"
 REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --permission-mode dontAsk

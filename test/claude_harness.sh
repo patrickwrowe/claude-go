@@ -39,12 +39,13 @@ turn() {
   [[ -n ${REPO_SETUP:-} ]] && (cd "$case_dir/repo" && eval "$REPO_SETUP")
   [[ -n ${HOME_SETUP:-} ]] && (HOME="$case_dir/home" && eval "$HOME_SETUP")
   log="$case_dir/requests.jsonl"
-  (cd "$case_dir/repo" && env -i PATH="$PATH" TERM=dumb HOME="$case_dir/home" IS_SANDBOX="${IS_SANDBOX:-}" \
+  # timeout comes before env -i: on macOS it is a shell function (test/realclaude.sh), which env cannot run.
+  (cd "$case_dir/repo" && timeout "${CLAUDE_TURN_TIMEOUT:-60}" env -i PATH="$PATH" TERM=dumb HOME="$case_dir/home" IS_SANDBOX="${IS_SANDBOX:-}" \
     XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
     CLAUDE_GO_LITELLM_BIN="$work/bin/litellm" CLAUDE_GO_CLAUDE_BIN="$CLAUDE_BIN" \
     CLAUDE_GO_START_TIMEOUT=20 CLAUDE_GO_QUIET=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     FAKE_LOG="$log" FAKE_TOOL="${FAKE_TOOL:-}" \
-    timeout "${CLAUDE_TURN_TIMEOUT:-60}" "$here/bin/claude-go" --once -p "go" \
+    "$here/bin/claude-go" --once -p "go" \
       --output-format stream-json --verbose "$@" </dev/null >"$case_dir/out.jsonl" 2>"$case_dir/err.txt")
   init="$(python3 -c '
 import json, sys

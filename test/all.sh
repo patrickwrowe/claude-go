@@ -9,9 +9,6 @@
 #   test/all.sh            all three
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-hermetic="release catalog pin uninstall secrets lifecycle"
-claude="guard settings bypass skill sandbox deny attribution instructions excluded"
-offline="offline"
 
 [[ $# -gt 0 ]] || set -- hermetic claude offline
 log="$(mktemp)"
@@ -19,7 +16,8 @@ trap 'rm -f "$log"' EXIT
 failed=""
 for tier in "$@"; do
   case "$tier" in hermetic|claude|offline) ;; *) echo "unknown tier: $tier (hermetic, claude or offline)" >&2; exit 2 ;; esac
-  for name in ${!tier}; do
+  # test/tiers names each tier's tests.
+  for name in $(awk -v tier="$tier" '$1 == tier { $1 = ""; print }' "$here/test/tiers"); do
     echo "=== test/$name.sh"
     bash "$here/test/$name.sh" 2>&1 | tee "$log"
     if [[ ${PIPESTATUS[0]} != 0 ]]; then failed+=" $name"

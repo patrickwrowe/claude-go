@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Mock of the OpenCode Go API for offline testing of claude-go.
 
-Speaks the three protocols Go exposes:
-  POST /v1/messages          (Anthropic Messages)      - qwen*, minimax-*
-  POST /v1/chat/completions  (OpenAI Chat Completions) - glm-*, kimi-*, deepseek-* ...
-  POST /v1/responses         (OpenAI Responses)        - grok-*, gpt-5.6-luna, muse-*
-and GET /v1/models.
+Speaks the three protocols Go exposes, each under the prefix Go serves it at:
+  POST /anthropic/v1/messages          (Anthropic Messages)      - qwen*, minimax-*
+  POST /openai/v1/chat/completions     (OpenAI Chat Completions) - glm-*, kimi-*, deepseek-* ...
+  POST /openai/v1/responses            (OpenAI Responses)        - grok-*, gpt-5.6-luna, muse-*
+and GET /v1/models. Any other path is a 404, so a proxy that sends a request to
+the wrong place fails the test instead of being answered.
 
 Every request is appended to $MOCK_LOG as one JSON line (path, headers, model,
 stream flag, tool count) so tests can assert on what actually reached upstream.
@@ -65,7 +66,7 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.startswith("/v1/models"):
+        if self.path.split("?")[0] == "/v1/models":
             return self._json(200, {"object": "list", "data": [
                 {"id": m, "object": "model"} for m in
                 ["minimax-m3", "qwen3.8-flash", "kimi-k3.1-pro", "glm-5.3", "gpt-5.6-luna", "brand-new-model"]]})
@@ -104,13 +105,13 @@ class H(BaseHTTPRequestHandler):
             self.mode, self.text = "tool", ""
         else:
             self.mode, self.text = "text", REPLY
-        if path.endswith("/messages/count_tokens"):
+        if path == "/anthropic/v1/messages/count_tokens":
             return self._json(200, {"input_tokens": 42})
-        if path.endswith("/messages"):
+        if path == "/anthropic/v1/messages":
             return self.anthropic(model, stream)
-        if path.endswith("/chat/completions"):
+        if path == "/openai/v1/chat/completions":
             return self.chat(model, stream)
-        if path.endswith("/responses"):
+        if path == "/openai/v1/responses":
             return self.openai_responses(model, stream)
         self._json(404, {"error": {"message": f"no route {path}"}})
 

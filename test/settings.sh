@@ -6,8 +6,9 @@
 #   - auto mode is off: the session doesn't start in it, and its safety
 #     classifier (which Claude Code runs on the sonnet-tier model, i.e. a Go
 #     model under claude-go) never receives a request;
-#   - user settings, a repository's .claude/settings.json and --permission-mode
-#     cannot turn it back on;
+#   - user settings and a repository's .claude/settings.json cannot turn it
+#     back on (bin/claude-go refuses --permission-mode auto before Claude Code
+#     starts; test/lifecycle.sh checks that);
 #   - a repository's .claude/settings.json cannot switch off the user's hooks.
 #
 # Usage: test/settings.sh
@@ -22,9 +23,6 @@ echo "== auto mode stays off ($("$CLAUDE_BIN" --version 2>/dev/null))"
 turn
 check "session does not start in auto mode (got: ${init:-none})" eval '[[ -n $init && $init != auto ]]'
 check "no request reaches the auto-mode classifier" eval '[[ $(classifier_calls) == 0 ]]'
-
-turn --permission-mode auto
-check "--permission-mode auto is refused (got: ${init:-none})" eval '[[ $init != auto && $(classifier_calls) == 0 ]]'
 
 HOME_SETUP='mkdir -p "$HOME/.claude-go" && echo "{\"permissions\":{\"defaultMode\":\"auto\"}}" >"$HOME/.claude-go/settings.json"' turn
 check "user settings defaultMode=auto is overridden (got: ${init:-none})" eval '[[ $init != auto && $(classifier_calls) == 0 ]]'

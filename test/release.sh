@@ -38,10 +38,30 @@ check "lib/common.sh states five defaults" eval '[[ $(grep -c "=." <<<"$defaults
 # shellcheck source=../lib/common.sh
 . "$here/lib/common.sh"
 while IFS='=' read -r name value; do
-  check "config/env.example shows $name=$value" grep -qE "^# $name=$value( |\$)" "$here/config/env.example"
+  check "config/env.example shows $name=$value" awk -v want="# $name=$value" \
+    '$0 == want || index($0, want " ") == 1 { found = 1 } END { exit !found }' "$here/config/env.example"
   check "README.md shows $name as $value" grep -qF "| \`$name\` | \`$value\` |" "$here/README.md"
   [[ $name == OPENCODE_GO_BASE ]] || check "$value is an enabled model of the catalog" cg_model_enabled "$here" "$value"
 done <<<"$defaults"
+
+echo "== models named in examples"
+# Every id passed to --model or `claude-go-ctl test` in the README, install.sh's
+# closing message and bin/claude-go's usage.
+examples="$(cd "$here" && grep -ohE '(claude-go --model|claude-go-ctl test)( [a-z0-9][a-z0-9._-]*)+' README.md install.sh bin/claude-go \
+  | sed -E 's/^(claude-go --model|claude-go-ctl test) //' | tr ' ' '\n' | sort -u)"
+check "the examples name at least one model" test -n "$examples"
+for model in $examples; do
+  check "$model is an enabled model of the catalog" cg_model_enabled "$here" "$model"
+done
+
+echo "== every test runs in a tier"
+# test/tiers lists the tests of each tier of test/all.sh, and the helpers they source.
+listed="$(awk '!/^#/ && NF > 1 { $1 = ""; print }' "$here/test/tiers" | tr ' ' '\n')"
+for script in "$here"/test/*.sh; do
+  name="$(basename "$script" .sh)"
+  [[ $name == all ]] && continue
+  check "test/$name.sh is listed once in test/tiers" test "$(grep -cxF "$name" <<<"$listed")" = 1
+done
 
 echo
 if [[ $fail == 0 ]]; then echo "all release checks passed"; else echo "SOME RELEASE CHECKS FAILED"; fi
