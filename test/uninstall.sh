@@ -7,7 +7,9 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+proxies=""
+cleanup() { local proxy; for proxy in $proxies; do kill "$proxy" 2>/dev/null; done; rm -rf "$work"; }
+trap cleanup EXIT
 
 fail=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
@@ -29,9 +31,32 @@ fresh_home() {
   mkdir -p "$H/.claude/projects" "$H/.claude-go" "$H/.config/claude-go" "$H/.local/state/claude-go"
   echo "subscription history" >"$H/.claude/projects/s.jsonl"
   printf 'OPENCODE_GO_API_KEY=x\nLITELLM_MASTER_KEY=y\n' >"$H/.config/claude-go/env"
+  mkdir -p "$H/.local/bin"; ln -s "$here/bin/claude-go" "$H/.local/bin/claude-go"
+  marker="$H/.local/state/claude-go/litellm-installed-by-claude-go"
 }
 n=0
-in_home() { env -i HOME="$H" PATH="$work/bin:/usr/bin:/bin" CLAUDE_GO_BIN_DIR="$H/.local/bin" "$@"; }
+# The doctor runs below must reach no real upstream and no proxy already on this machine.
+in_home() {
+  env -i HOME="$H" PATH="${HOME_PATH:-$work/bin:/usr/bin:/bin}" TMPDIR="${TMPDIR:-/tmp}" CLAUDE_GO_BIN_DIR="$H/.local/bin" \
+    OPENCODE_GO_BASE=http://127.0.0.1:9 CLAUDE_GO_PORT=4194 "$@"
+}
+# fake_proxy: a process that claude-go takes for its proxy, recorded in the pid
+# file. Started from a subshell that exits at once, so the process is not our
+# child and is reaped as soon as it is killed.
+fake_proxy() {
+  ( (exec -a "litellm --port 4194" sleep 300) & echo $! >"$H/.local/state/claude-go/proxy.pid" )
+  proxy_pid="$(cat "$H/.local/state/claude-go/proxy.pid")"; proxies+=" $proxy_pid"
+}
+
+echo "== arguments"
+for arg in --help -h; do
+  fresh_home
+  in_home bash "$here/uninstall.sh" "$arg" >"$work/out" 2>&1; rc=$?
+  check "$arg prints the usage and removes nothing" eval '[[ $rc == 0 ]] && grep -q -- --purge "$work/out" && [[ -L $H/.local/bin/claude-go ]]'
+done
+fresh_home
+in_home bash "$here/uninstall.sh" --prge >"$work/out" 2>&1; rc=$?
+check "an unknown argument is an error and removes nothing" eval '[[ $rc == 2 ]] && [[ -L $H/.local/bin/claude-go ]]'
 
 echo "== uninstall --purge"
 fresh_home
@@ -70,6 +95,41 @@ in_home FAKE_LITELLM=1.80.0 bash "$here/install.sh" --litellm-only --yes >/dev/n
 check "a later pin change replaces its own LiteLLM" eval '[[ $rc == 0 ]] && [[ $(grep -c "tool install" "$H/uv.log") == 2 ]]'
 in_home FAKE_LITELLM="$(cat "$here/config/LITELLM_VERSION")" bash "$here/uninstall.sh" >/dev/null 2>&1
 check "uninstall removes the LiteLLM it installed" grep -q "tool uninstall litellm" "$H/uv.log"
+
+fresh_home; echo 1 >"$marker"
+in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >/dev/null 2>&1
+check "...and forgets that it did, so a later uninstall keeps the user's own LiteLLM" test ! -e "$marker"
+
+echo "== uv not on PATH"
+fresh_home; echo 1 >"$marker"; cp "$work/bin/uv" "$H/.local/bin/uv"
+HOME_PATH=/usr/bin:/bin in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >/dev/null 2>&1
+check "uv in ~/.local/bin only: uninstall still removes the LiteLLM it installed" grep -q "tool uninstall litellm" "$H/uv.log"
+fresh_home; echo 1 >"$marker"
+HOME_PATH=/usr/bin:/bin in_home bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
+check "no uv at all: uninstall says LiteLLM was left installed, and keeps the marker" eval '[[ $rc == 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ -f $marker ]]'
+fresh_home; echo 1 >"$marker"
+HOME_PATH=/usr/bin:/bin in_home bash "$here/uninstall.sh" --purge >"$work/out" 2>&1; rc=$?
+check "...and --purge says so, purges the rest, and exits non-zero" eval '[[ $rc != 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ ! -e $H/.config/claude-go ]]'
+fresh_home
+HOME_PATH=/usr/bin:/bin in_home bash "$here/bin/claude-go-ctl" doctor >"$work/out" 2>&1; rc=$?
+check "no uv at all: doctor says so and still reaches its summary" eval '[[ $rc != 0 ]] && grep -q "uv not found" "$work/out" && grep -q "^doctor: problems found" "$work/out"'
+fresh_home; rm -rf "$H/.config/claude-go"; cp "$work/bin/uv" "$H/.local/bin/uv"
+HOME_PATH=/usr/bin:/bin in_home CLAUDE_GO_BIN_DIR="$H/bin" OPENCODE_GO_API_KEY=not-a-key bash "$here/install.sh" --yes >"$work/out" 2>&1; rc=$?
+check "uv in ~/.local/bin only: install's doctor finds it" grep -q "ok.*uv ($H/.local/bin/uv)" "$work/out"
+check "a doctor that fails: install exits 0 and says so instead of Done" \
+  eval '[[ $rc == 0 ]] && grep -q "^doctor: problems found" "$work/out" && grep -q "doctor found the problems" "$work/out" && ! grep -q "^Done" "$work/out"'
+check "bin dir not on PATH: the first next step is the export line" \
+  eval 'grep -A1 "Next:" "$work/out" | tail -1 | grep -qF "export PATH=\"$H/bin:\$PATH\""'
+
+echo "== a running proxy"
+fresh_home; echo 'OPENCODE_GO_BASE=https://opencode.ai/zen/go' >>"$H/.config/claude-go/env"; fake_proxy
+in_home bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
+check "with a config claude-go refuses to run on, uninstall still stops the proxy" eval '[[ $rc == 0 ]] && ! kill -0 "$proxy_pid" 2>/dev/null'
+fresh_home; echo 'x=(' >>"$H/.config/claude-go/env"; echo 1 >"$marker"; fake_proxy
+in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
+check "a stop that fails: uninstall says so, exits non-zero, and removes nothing" \
+  eval '[[ $rc != 0 ]] && grep -q "could not stop the proxy" "$work/out" && [[ -L $H/.local/bin/claude-go ]] && ! grep -q "tool uninstall" "$H/uv.log" 2>/dev/null'
+kill "$proxy_pid" 2>/dev/null
 
 echo
 if [[ $fail == 0 ]]; then echo "all install/uninstall checks passed"; else echo "SOME INSTALL/UNINSTALL CHECKS FAILED"; fi

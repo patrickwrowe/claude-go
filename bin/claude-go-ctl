@@ -22,14 +22,15 @@ Proxy
 
 Models
   models                     list catalog models, protocols and current tier mapping
-  test [MODEL...]            live round-trip through proxy -> Go (defaults: one per protocol; uses a few tokens)
+  test [MODEL...]            live round-trip through proxy -> Go (default: the first enabled catalog model
+                             of each protocol; uses a few tokens)
   sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when they differ)
   regen                      regenerate config/litellm.yaml from config/models.tsv (restarts a running proxy)
 
 Maintenance
   doctor                     check dependencies, config, proxy and upstream reachability
   update                     git pull --ff-only, reinstall pinned LiteLLM if changed, regen, restart
-  env                        print the config file path and its non-secret settings
+  env                        print the config file path, the settings it sets (not the keys), upstream and port
   gastown                    print a Gas Town agent preset that runs claude-go
 EOF
 }
@@ -71,8 +72,11 @@ cmd_models() {
 cmd_test() {
   cg_load_env
   cg_proxy_start "$CG_REPO"
-  local models=("$@")
-  [[ ${#models[@]} -gt 0 ]] || models=(minimax-m3 kimi-k3.1-pro gpt-5.6-luna)
+  local models=("$@") model_id
+  if [[ ${#models[@]} -eq 0 ]]; then
+    while read -r model_id; do models+=("$model_id"); done < <(
+      awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 && $3=="yes" && !seen[$2]++ {print $1}' "$CG_REPO/config/models.tsv")
+  fi
   local sid; sid="$(cg_uuid)"; local rc=0 m out t0 t1
   for m in "${models[@]}"; do
     t0=$(date +%s)
@@ -91,10 +95,10 @@ cmd_test() {
 }
 
 cmd_sync_models() {
-  cg_load_env
+  cg_load_settings
   # The model list is public, so the key stays out of this request.
   local live py
-  live="$(curl -sf -m 20 "$OPENCODE_GO_BASE/v1/models")" \
+  live="$(curl -sSf -m 20 "$OPENCODE_GO_BASE/v1/models")" \
     || { cg_err "could not fetch $OPENCODE_GO_BASE/v1/models"; return 1; }
   py="$(cg_python)" || return 1
   "$py" "$CG_REPO/scripts/sync-models.py" "$CG_REPO/config/models.tsv" <<<"$live"
@@ -114,7 +118,9 @@ cmd_doctor() {
 
   echo "dependencies"
   if command -v claude >/dev/null; then ok "claude $(claude --version 2>/dev/null | head -1)"; else no "claude not on PATH"; fi
-  for b in curl git uv; do command -v $b >/dev/null && ok "$b" || no "$b not on PATH"; done
+  for b in curl git; do command -v $b >/dev/null && ok "$b" || no "$b not on PATH"; done
+  local uv_bin=""
+  if uv_bin="$(cg_uv 2>/dev/null)"; then ok "uv ($uv_bin)"; else no "uv not found on PATH or in ~/.local/bin (install.sh installs it)"; fi
   if [[ $(uname -s) == Linux ]]; then  # Claude Code's Bash sandbox; macOS has it built in
     for b in bwrap socat; do
       command -v $b >/dev/null && ok "$b (sandbox)" || warn "$b not on PATH: Bash runs unsandboxed (install bubblewrap and socat)"
@@ -122,7 +128,8 @@ cmd_doctor() {
   fi
   local lb lv pinned; pinned="$(cat "$CG_REPO/config/LITELLM_VERSION")"
   if lb="$(cg_litellm_bin 2>/dev/null)"; then
-    lv="$(uv tool list 2>/dev/null | awk '/^litellm /{print $2}' | tr -d v)"
+    lv=""
+    [[ -n $uv_bin ]] && lv="$("$uv_bin" tool list 2>/dev/null | awk '/^litellm /{print $2}' | tr -d v)"
     case "$lv" in
       1.82.7|1.82.8) no "litellm $lv is a COMPROMISED release (March 2026). Uninstall now and rotate credentials." ;;
       "$pinned") ok "litellm $lv (pinned) at $lb" ;;
@@ -169,7 +176,7 @@ cmd_doctor() {
       for name in CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL; do
         m="${!name:-}"; m="${m%%\[*}"
         case "$m" in ""|opus|sonnet|haiku) continue ;; esac
-        grep -q "\"id\": *\"$m\"" <<<"$live" \
+        { grep -qF "\"id\":\"$m\"" <<<"$live" || grep -qF "\"id\": \"$m\"" <<<"$live"; } \
           || no "$name=$m is no longer offered by Go (run: claude-go-ctl update, or choose another in $CG_ENV_FILE)"
       done ;;
     401|403) no "$OPENCODE_GO_BASE rejected the key (HTTP $code)" ;;
@@ -201,7 +208,13 @@ cmd_update() {
 
 cmd_env() {
   echo "config file: $CG_ENV_FILE"
-  [[ -f $CG_ENV_FILE ]] && grep -v -E '^(OPENCODE_GO_API_KEY|LITELLM_MASTER_KEY)=' "$CG_ENV_FILE" | grep -v '^[[:space:]]*$' || true
+  local settings=""
+  [[ -f $CG_ENV_FILE ]] && settings="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$CG_ENV_FILE" \
+    | grep -v -E '^(OPENCODE_GO_API_KEY|LITELLM_MASTER_KEY)=' || true)"
+  if [[ -n $settings ]]; then printf '%s\n' "$settings"; else echo "(no settings besides the keys: each one has its default)"; fi
+  cg_load_settings
+  echo "upstream: $OPENCODE_GO_BASE"
+  echo "port: $CLAUDE_GO_PORT"
 }
 
 cmd_gastown() {
@@ -243,10 +256,10 @@ EOF
 
 case "${1:-help}" in
   start)    cg_load_env; cg_proxy_start "$CG_REPO" && cmd_status ;;
-  stop)     cg_load_env; cg_proxy_stop ;;
+  stop)     cg_load_settings; cg_proxy_stop ;;
   restart)  cg_load_env; cg_proxy_stop; cg_proxy_start "$CG_REPO" && cmd_status ;;
   status)   cmd_status ;;
-  logs)     shift; if [[ ${1:-} == -f ]]; then tail -f "$CG_LOG_FILE"; else tail -50 "$CG_LOG_FILE"; fi ;;
+  logs)     shift; cg_load_settings; if [[ ${1:-} == -f ]]; then tail -f "$CG_LOG_FILE"; else tail -50 "$CG_LOG_FILE"; fi ;;
   models)   cmd_models ;;
   test)     shift; cmd_test "$@" ;;
   sync-models) cmd_sync_models ;;

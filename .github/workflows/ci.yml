@@ -86,4 +86,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compare the catalog with Go's live model list
-        run: curl -sf -m 30 https://opencode.ai/inference/go/v1/models | python3 scripts/sync-models.py config/models.tsv
+        run: ./bin/claude-go-ctl sync-models

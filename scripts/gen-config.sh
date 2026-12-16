@@ -83,7 +83,12 @@ general_settings:
 EOF
 } > "$tmp"
 
-mv "$tmp" "$out"
-trap - EXIT
-n=$(grep -c '^  - model_name:' "$out")
-echo "wrote $out ($n models)"
+n=$(grep -c '^  - model_name:' "$tmp")
+# Leave an unchanged file alone: a running proxy counts as stale once
+# litellm.yaml is newer than it.
+if cmp -s "$tmp" "$out"; then
+  echo "$out is up to date ($n models)"
+else
+  mv "$tmp" "$out"
+  echo "wrote $out ($n models)"
+fi

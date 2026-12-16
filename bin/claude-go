@@ -48,6 +48,12 @@ cg_refuse_bypass() {
   cg_err "grant what the session needs with permissions.allow in ~/.claude-go/settings.json (e.g. with --permission-mode dontAsk)."
   exit 2
 }
+cg_refuse_auto() {
+  cg_err "auto mode is disabled for claude-go (config/claude-settings.json): its safety classifier would run on a Go model."
+  cg_err "use the default mode, which asks before acting, or for unattended runs --permission-mode dontAsk"
+  cg_err "with what the session may do under permissions.allow in ~/.claude-go/settings.json."
+  exit 2
+}
 prev=""
 for a in "$@"; do
   case "$a" in
@@ -62,8 +68,10 @@ for a in "$@"; do
       exit 2 ;;
     --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode=bypassPermissions)
       cg_refuse_bypass ;;
+    --permission-mode=auto) cg_refuse_auto ;;
   esac
   [[ $prev == --permission-mode && $a == bypassPermissions ]] && cg_refuse_bypass
+  [[ $prev == --permission-mode && $a == auto ]] && cg_refuse_auto
   prev="$a"
 done
 # What --bare / --safe-mode set; either one alone has the same effect.
@@ -111,7 +119,8 @@ export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_GO_HAIKU_MODEL"  # background task
 if [[ -n ${CLAUDE_GO_SUBAGENT_MODEL:-} ]]; then export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_GO_SUBAGENT_MODEL"; fi
 if [[ -n ${CLAUDE_GO_COMPACT_WINDOW:-} ]]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_GO_COMPACT_WINDOW"; fi
 # A typo or a disabled model would only fail when that tier is first used,
-# for haiku quietly in background work (titles, summaries, Explore agent).
+# for haiku quietly in background work (titles, summaries, Explore agent), and
+# Go's error for a --model one does not say that the catalog disables it.
 tier_ok=1
 for v in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \
          ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do
@@ -120,6 +129,10 @@ for v in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_M
     tier_ok=0
   fi
 done
+if [[ $CG_SESSION_MODEL != "$ANTHROPIC_MODEL" ]] && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
+  cg_err "$CG_SESSION_MODEL (--model) is not an enabled model in config/models.tsv; see: claude-go-ctl models"
+  tier_ok=0
+fi
 [[ $tier_ok == 1 ]] || exit 1
 
 # --- Go client etiquette ---

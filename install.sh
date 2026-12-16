@@ -19,7 +19,7 @@ for a in "$@"; do
   case "$a" in
     -y|--yes) YES=1 ;;
     --litellm-only) LITELLM_ONLY=1 ;;
-    -h|--help) sed -n 2,8p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,7p "$0"; exit 0 ;;
     *) echo "unknown option $a"; exit 2 ;;
   esac
 done
@@ -116,7 +116,8 @@ for c in claude-go claude-go-ctl; do
   ln -sfn "$REPO/bin/$c" "$BIN_DIR/$c"
   note "$BIN_DIR/$c -> $REPO/bin/$c"
 done
-case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "add $BIN_DIR to your PATH (e.g. in ~/.bashrc or ~/.zshrc)";; esac
+bin_on_path=1
+case ":$PATH:" in *":$BIN_DIR:"*) ;; *) bin_on_path=0; note "add $BIN_DIR to your PATH (e.g. in ~/.bashrc or ~/.zshrc)";; esac
 
 # ---------- 6. isolated Claude Code config dir ----------
 say "preparing Claude Code config dir $CLAUDE_GO_HOME"
@@ -134,12 +135,20 @@ fi
 
 # ---------- 7. verify ----------
 say "running doctor"
-PATH="$BIN_DIR:$PATH" "$REPO/bin/claude-go-ctl" doctor || true
+# A failing doctor does not fail the install: what it finds (a rejected key, no
+# claude yet) is fixed outside this script, and the install itself is complete.
+doctor_ok=1
+PATH="$BIN_DIR:$PATH" "$REPO/bin/claude-go-ctl" doctor || doctor_ok=0
+echo
+if [[ $doctor_ok == 1 ]]; then echo "Done. Next:"
+else
+  echo "The install finished, but doctor found the problems listed above."
+  echo "Fix them and run claude-go-ctl doctor again. Next:"
+fi
+[[ $bin_on_path == 1 ]] || printf '  export PATH="%s:$PATH"   # %s is not on your PATH yet\n' "$BIN_DIR" "$BIN_DIR"
 cat <<EOF
-
-Done. Next:
   claude-go-ctl test            # live round-trip, one model per protocol (a few tokens)
-  claude-go                     # Claude Code on Go models (default: minimax-m3)
-  claude-go --model kimi-k3.1-pro
+  claude-go                     # Claude Code on Go models (default model: see claude-go-ctl models)
+  claude-go --model <id>        # any id from claude-go-ctl models
   claude-go-ctl models          # everything available + tier mapping
 EOF

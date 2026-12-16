@@ -3,23 +3,47 @@
 #   ./uninstall.sh           stop proxy, remove command links, uninstall LiteLLM if claude-go installed it
 #   ./uninstall.sh --purge   also delete claude-go's config (keys), state and Claude Code dir (sessions)
 set -euo pipefail
+PURGE=0
+for a in "$@"; do
+  case "$a" in
+    --purge) PURGE=1 ;;
+    -h|--help) sed -n 2,4p "$0"; exit 0 ;;
+    *) echo "unknown option $a (see: $0 --help)" >&2; exit 2 ;;
+  esac
+done
+
 REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${CLAUDE_GO_BIN_DIR:-$HOME/.local/bin}"
 # shellcheck source=lib/common.sh
 . "$REPO/lib/common.sh"
+LITELLM_OWNER="$CG_STATE_HOME/litellm-installed-by-claude-go"
+
+# Removing LiteLLM under a running proxy would leave that proxy serving from a
+# deleted install, so stop here unless the proxy is gone.
+stop_ok=1
+"$REPO/bin/claude-go-ctl" stop || stop_ok=0
+live_pid="$( set +eu; cg_load_settings >/dev/null 2>&1; cg_proxy_pid )" || live_pid=""
+if [[ $stop_ok == 0 || -n $live_pid ]]; then
+  cg_err "could not stop the proxy${live_pid:+ (pid $live_pid is still running)}. Nothing was removed."
+  cg_err "stop it, then run uninstall.sh again."
+  exit 1
+fi
 # shellcheck source=/dev/null  # the user's env file
 # claude-go's Claude Code config dir, as bin/claude-go sees it: the env file may set it.
 CLAUDE_GO_HOME="$( set +eu; [[ -f $CG_ENV_FILE ]] && . "$CG_ENV_FILE" >/dev/null 2>&1
                    printf '%s' "${CLAUDE_GO_CONFIG_DIR:-$HOME/.claude-go}" )"
-LITELLM_OWNER="$CG_STATE_HOME/litellm-installed-by-claude-go"
 
-"$REPO/bin/claude-go-ctl" stop 2>/dev/null || true
 for c in claude-go claude-go-ctl; do
   if [[ -L $BIN_DIR/$c ]]; then rm "$BIN_DIR/$c"; echo "removed $BIN_DIR/$c"; fi
 done
-if command -v uv >/dev/null && uv tool list 2>/dev/null | grep -q '^litellm '; then
+litellm_left=0
+if [[ -f $LITELLM_OWNER ]] && ! uv_bin="$(cg_uv 2>/dev/null)"; then
+  litellm_left=1
+  cg_err "LiteLLM left installed: claude-go installed it, but uv is not on PATH or in ~/.local/bin to remove it."
+  cg_err "run 'uv tool uninstall litellm' once uv is on your PATH."
+elif uv_bin="$(cg_uv 2>/dev/null)" && "$uv_bin" tool list 2>/dev/null | grep -q '^litellm '; then
   if [[ -f $LITELLM_OWNER ]]; then
-    uv tool uninstall litellm && echo "uninstalled LiteLLM"
+    "$uv_bin" tool uninstall litellm && rm -f "$LITELLM_OWNER" && echo "uninstalled LiteLLM"
   else
     echo "kept LiteLLM: claude-go did not install it (uv tool uninstall litellm removes it)"
   fi
@@ -39,8 +63,10 @@ purge() {
   rm -rf "$dir"; echo "deleted $dir"
 }
 
-if [[ ${1:-} == --purge ]]; then
-  rc=0
+if [[ $PURGE == 1 ]]; then
+  # The purge deletes the record that claude-go installed LiteLLM, so a LiteLLM
+  # left behind above makes the exit status say so.
+  rc=$litellm_left
   for d in "$CG_CONFIG_HOME" "$CG_STATE_HOME" "$CLAUDE_GO_HOME"; do purge "$d" || rc=1; done
   exit $rc
 else

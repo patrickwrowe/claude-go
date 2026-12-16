@@ -23,30 +23,18 @@ cg_model_enabled() {
 }
 
 # ---------- configuration ----------
-cg_load_env() {
-  if [[ ! -f $CG_ENV_FILE ]]; then
-    cg_err "no config at $CG_ENV_FILE. Run install.sh from the claude-go repo first."
-    return 1
+# The settings that need no key: the env file when there is one, then the
+# upstream, port and default tiers. It refuses nothing, so stop, logs, env and
+# sync-models still work with a config that cg_load_env refuses.
+cg_load_settings() {
+  if [[ -f $CG_ENV_FILE ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$CG_ENV_FILE"
+    set +a
   fi
-  local perms
-  perms="$(ls -l "$CG_ENV_FILE" | cut -c5-10)"
-  if [[ $perms != "------" ]]; then
-    cg_err "warning: $CG_ENV_FILE is readable by other users (fix: chmod 600 '$CG_ENV_FILE')"
-  fi
-  set -a
-  # shellcheck disable=SC1090
-  . "$CG_ENV_FILE"
-  set +a
-  : "${OPENCODE_GO_API_KEY:?OPENCODE_GO_API_KEY missing from $CG_ENV_FILE}"
-  : "${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY missing from $CG_ENV_FILE}"
-
   OPENCODE_GO_BASE="${OPENCODE_GO_BASE:-https://opencode.ai/inference/go}"
   OPENCODE_GO_BASE="${OPENCODE_GO_BASE%/}"
-  if [[ $OPENCODE_GO_BASE == */zen/go ]]; then
-    cg_err "OPENCODE_GO_BASE=$OPENCODE_GO_BASE is Go's old base URL, which does not serve the paths claude-go now uses."
-    cg_err "delete that line from $CG_ENV_FILE (the default is https://opencode.ai/inference/go)."
-    return 1
-  fi
   # Go serves each API under its own prefix. LiteLLM's anthropic provider appends
   # /v1/messages itself; the OpenAI client wants the /v1 root.
   export CLAUDE_GO_ANTHROPIC_BASE="$OPENCODE_GO_BASE/anthropic"
@@ -59,6 +47,28 @@ cg_load_env() {
   CLAUDE_GO_HAIKU_MODEL="${CLAUDE_GO_HAIKU_MODEL:-qwen3.8-flash}"
   CLAUDE_GO_PORT="${CLAUDE_GO_PORT:-4141}"
   CG_URL="http://127.0.0.1:$CLAUDE_GO_PORT"
+}
+
+# What starting or using the proxy needs on top: the env file with both keys,
+# and an upstream that serves the paths above.
+cg_load_env() {
+  if [[ ! -f $CG_ENV_FILE ]]; then
+    cg_err "no config at $CG_ENV_FILE. Run install.sh from the claude-go repo first."
+    return 1
+  fi
+  local perms
+  perms="$(ls -l "$CG_ENV_FILE" | cut -c5-10)"
+  if [[ $perms != "------" ]]; then
+    cg_err "warning: $CG_ENV_FILE is readable by other users (fix: chmod 600 '$CG_ENV_FILE')"
+  fi
+  cg_load_settings
+  : "${OPENCODE_GO_API_KEY:?OPENCODE_GO_API_KEY missing from $CG_ENV_FILE}"
+  : "${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY missing from $CG_ENV_FILE}"
+  if [[ $OPENCODE_GO_BASE == */zen/go ]]; then
+    cg_err "OPENCODE_GO_BASE=$OPENCODE_GO_BASE is Go's old base URL, which does not serve the paths claude-go now uses."
+    cg_err "delete that line from $CG_ENV_FILE (the default is https://opencode.ai/inference/go)."
+    return 1
+  fi
 }
 
 # ---------- Claude Code settings layer ----------
@@ -90,13 +100,22 @@ cg_litellm_bin() {
   printf '%s\n' "$b"
 }
 
+# uv on PATH, else where uv's installer puts it, which is often not on PATH yet.
+cg_uv() {
+  local uv_bin
+  uv_bin="$(command -v uv 2>/dev/null || true)"
+  [[ -z $uv_bin && -x $HOME/.local/bin/uv ]] && uv_bin="$HOME/.local/bin/uv"
+  [[ -n $uv_bin ]] || { cg_err "uv not found on PATH or in ~/.local/bin"; return 1; }
+  printf '%s\n' "$uv_bin"
+}
+
 # A Python for claude-go's own scripts: python3 on PATH, else the interpreter of
 # the uv-installed LiteLLM, which every install has.
 cg_python() {
-  local py tooldir
+  local py tooldir uv_bin
   py="$(command -v python3 || true)"
-  if [[ -z $py ]]; then
-    tooldir="$(uv tool dir 2>/dev/null || true)"
+  if [[ -z $py ]] && uv_bin="$(cg_uv 2>/dev/null)"; then
+    tooldir="$("$uv_bin" tool dir 2>/dev/null || true)"
     [[ -n $tooldir && -x $tooldir/litellm/bin/python ]] && py="$tooldir/litellm/bin/python"
   fi
   [[ -n $py ]] || { cg_err "no python3 found (install python3, or re-run install.sh)"; return 1; }

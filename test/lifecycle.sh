@@ -101,10 +101,27 @@ check "the old upstream base URL is refused with the fix" eval '[[ $rc != 0 ]] &
 # test/mock_go.py's model list has minimax-m3 and not glm-5.3-flash, which the catalog enables.
 MOCK_LOG="$work/mock.jsonl" python3 "$here/test/mock_go.py" "$MOCK_PORT" >/dev/null 2>&1 & mock_pid=$!
 for _ in $(seq 1 40); do curl -sf -m 1 -o /dev/null "http://127.0.0.1:$MOCK_PORT/v1/models" && break; sleep 0.25; done
-out="$(run env CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash OPENCODE_GO_BASE="http://127.0.0.1:$MOCK_PORT" "$here/bin/claude-go-ctl" doctor 2>&1)"
+doctor_out="$(run env CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash OPENCODE_GO_BASE="http://127.0.0.1:$MOCK_PORT" "$here/bin/claude-go-ctl" doctor 2>&1)"
+# sync-models reads a public list: it needs no env file and no key.
+out="$(run env CLAUDE_GO_ENV_FILE="$work/no-such-env" OPENCODE_GO_BASE="http://127.0.0.1:$MOCK_PORT" "$here/bin/claude-go-ctl" sync-models 2>&1)"
 kill "$mock_pid" 2>/dev/null
-check "doctor flags a tier whose model Go has retired" grep -q "CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash is no longer offered by Go" <<<"$out"
-check "...and not a tier Go still offers" eval '! grep -q "CLAUDE_GO_MODEL=minimax-m3 is no longer" <<<"$out"'
+check "sync-models runs with no env file" grep -q "^live Go text models: " <<<"$out"
+check "doctor flags a tier whose model Go has retired" grep -q "CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash is no longer offered by Go" <<<"$doctor_out"
+check "...and not a tier Go still offers" eval '! grep -q "CLAUDE_GO_MODEL=minimax-m3 is no longer" <<<"$doctor_out"'
+for model_arg in "--model glm-5.3x" --model=beam-contributor; do
+  # shellcheck disable=SC2086
+  out="$(run "$here/bin/claude-go" -p hi $model_arg 2>&1)"; rc=$?
+  check "$model_arg (typo / disabled) is refused at launch" eval '[[ $rc != 0 ]] && grep -q "(--model) is not an enabled model" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+done
+out="$(run "$here/bin/claude-go" -p hi --model kimi-k3.1-pro 2>&1)"
+check "an enabled --model passes through" grep -qF 'claude args: [-p][hi][--model][kimi-k3.1-pro]' <<<"$out"
+# With no arguments, test sends one request per protocol: the first enabled model of each in the catalog.
+want="$(awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 && $3=="yes" && !seen[$2]++ {print $1}' "$here/config/models.tsv" | tr '\n' ' ')"
+out="$(run "$here/bin/claude-go-ctl" test 2>&1)"
+got="$(awk '$1 == "OK" || $1 == "FAIL" {print $2}' <<<"$out" | tr '\n' ' ')"
+check "test's default models come from the catalog (want: $want got: $got)" eval '[[ -n $want && $got == "$want" ]]'
+out="$(run "$here/bin/claude-go-ctl" env 2>&1)"
+check "env prints the settings the file sets, and no comment or key" eval 'grep -qx "CLAUDE_GO_PORT=$PORT" <<<"$out" && ! grep -qE "^#|_KEY=" <<<"$out"'
 out="$(run "$here/bin/claude-go" --help 2>&1)"
 check "second run reuses proxy" eval '! grep -q "starting LiteLLM" <<<"$out"'
 check "--help goes to claude" grep -qF 'claude args: [--help]' <<<"$out"
@@ -115,6 +132,14 @@ check "a proxy older than the env file is flagged" grep -q "claude-go-ctl restar
 run "$here/bin/claude-go-ctl" restart >/dev/null 2>&1
 out="$(run "$here/bin/claude-go" -p hi 2>&1)"
 check "...and not after a restart" eval '! grep -q "claude-go-ctl restart" <<<"$out"'
+# stop must work with a config the other commands refuse, so uninstall.sh can stop the proxy.
+printf 'CLAUDE_GO_PORT=%s\n' "$PORT" >"$work/no-keys.env"; chmod 600 "$work/no-keys.env"
+for refused in OPENCODE_GO_BASE=https://opencode.ai/zen/go CLAUDE_GO_ENV_FILE="$work/no-keys.env"; do
+  run "$here/bin/claude-go" -p hi >/dev/null 2>&1
+  out="$(run env "$refused" "$here/bin/claude-go-ctl" stop 2>&1)"
+  check "stop works with ${refused%%=*} set to a config claude-go refuses" eval 'grep -q "stopped proxy" <<<"$out" && down'
+done
+run "$here/bin/claude-go" -p hi >/dev/null 2>&1
 out="$(run "$here/bin/claude-go" -p --once 2>&1)"
 check "non-leading --once goes to claude" grep -qF 'claude args: [-p][--once]' <<<"$out"
 check "no --once: proxy keeps running" up
@@ -143,6 +168,11 @@ for flags in --dangerously-skip-permissions --allow-dangerously-skip-permissions
   # shellcheck disable=SC2086
   out="$(run "$here/bin/claude-go" -p hi $flags 2>&1)"; rc=$?
   check "bypass mode is refused: $flags" eval '[[ $rc == 2 ]] && grep -q "bypassPermissions mode is disabled" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+done
+for flags in "--permission-mode auto" --permission-mode=auto; do
+  # shellcheck disable=SC2086
+  out="$(run "$here/bin/claude-go" -p hi $flags 2>&1)"; rc=$?
+  check "auto mode is refused: $flags" eval '[[ $rc == 2 ]] && grep -q "auto mode is disabled" <<<"$out" && ! grep -q "claude args" <<<"$out"'
 done
 out="$(run "$here/bin/claude-go" -p hi --permission-mode default 2>&1)"
 check "other permission modes pass through" grep -qF 'claude args: [-p][hi][--permission-mode][default]' <<<"$out"

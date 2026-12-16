@@ -20,6 +20,12 @@ echo "== the committed config matches the catalog"
 bash "$here/scripts/gen-config.sh" "$here/config/models.tsv" "$work/litellm.yaml" >/dev/null 2>&1
 if cmp -s "$work/litellm.yaml" "$here/config/litellm.yaml"; then pass "config/litellm.yaml is up to date (else: claude-go-ctl regen)"
 else bad "config/litellm.yaml differs from what config/models.tsv generates (run: claude-go-ctl regen)"; fi
+# A running proxy counts as stale once litellm.yaml is newer than it, so a run
+# that would write the same content must leave the file alone.
+touch -t 200001010000 "$work/litellm.yaml"; touch -t 200001010001 "$work/reference"
+bash "$here/scripts/gen-config.sh" "$here/config/models.tsv" "$work/litellm.yaml" >/dev/null 2>&1
+if [[ $work/litellm.yaml -nt $work/reference ]]; then bad "regenerating the same content rewrites config/litellm.yaml"
+else pass "regenerating the same content leaves config/litellm.yaml untouched"; fi
 
 echo "== malformed rows stop generation"
 # reject <description> <row> <expected message>
