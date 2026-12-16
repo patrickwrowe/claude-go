@@ -9,7 +9,9 @@ on:
     branches: [main]
 permissions:
   contents: write
-# One at a time and never cancelled, so two merges close together cannot both create a release.
+# One run at a time, so two merges close together cannot both create a release. GitHub keeps
+# one queued run per group: a newer one replaces an older queued one, and the next commit that
+# carries the same VERSION releases it.
 concurrency:
   group: release
   cancel-in-progress: false

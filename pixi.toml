@@ -7,7 +7,8 @@
 #   pixi run test-offline   the installed LiteLLM against a mock Go, with Claude Code driving it
 #
 # The environment holds no bash and no coreutils on purpose. The scripts under test must run with
-# the machine's own, which on macOS are bash 3.2 and the BSD tools.
+# the machine's own, which on macOS are bash 3.2 and the BSD tools. Python is the exception: the
+# tests run the Python scripts under this environment's 3.12, not the machine's python3.
 
 [workspace]
 name = "claude-go"

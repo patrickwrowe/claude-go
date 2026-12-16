@@ -23,15 +23,19 @@ pinned LiteLLM, installed per machine from this repo.
 git clone https://github.com/patrickwrowe/claude-go.git ~/src/claude-go
 cd ~/src/claude-go
 ./install.sh                  # prompts for your OpenCode Go key (https://opencode.ai/auth)
+export PATH="$HOME/.local/bin:$PATH"   # only if install.sh says ~/.local/bin is not on your PATH
 claude-go-ctl test            # live check: one model per protocol, a few tokens
-claude-go                     # Claude Code on Go (default model: minimax-m3)
+claude-go                     # Claude Code on Go (default model: see claude-go-ctl models)
 ```
 
 Requirements: Linux or macOS (WSL on Windows), `bash`, `curl`, `git`, and Claude Code.
 On Linux, also `bubblewrap` and `socat` for the Bash sandbox (see Guardrails).
 The installer offers to install [uv](https://docs.astral.sh/uv/) if missing, then uses
 it to install the pinned LiteLLM into an isolated tool environment. CI runs this install
-and the tests on Ubuntu 24.04 and macOS 15 (see Releases and CI).
+and the tests on Ubuntu 24.04 and macOS 15 (see Releases and CI). `./uninstall.sh --purge`
+removes claude-go, its LiteLLM, keys, state and sessions, but leaves uv, its cache
+(`~/.cache/uv`) and Python (`~/.local/share/uv/python`), and the lines uv's installer added
+to your shell rc files.
 
 ## Daily use
 
@@ -170,14 +174,16 @@ switch these back. To change one, edit the file in your clone.
   tool calls in your place, and Claude Code runs that classifier on the sonnet-tier model,
   which is `CLAUDE_GO_SONNET_MODEL` here. With a fresh `~/.claude-go`, Claude Code 2.1.288
   started `-p` runs in auto mode. Sessions now start in the ask-before-acting mode, and
-  `--permission-mode auto` is refused.
+  `claude-go` refuses `--permission-mode auto`.
 - **Bypass mode is off** (`permissions.disableBypassPermissionsMode`). Under bypass mode,
   a Go model runs every command without asking. Claude Code would only downgrade the
   request without saying so, so `claude-go` itself refuses `--dangerously-skip-permissions`,
   `--allow-dangerously-skip-permissions` and `--permission-mode bypassPermissions`. For
   unattended runs, use `--permission-mode dontAsk` and list what the session may do under
-  `permissions.allow` in `~/.claude-go/settings.json`. Anything else is denied, and the
-  session never waits on a prompt.
+  `permissions.allow` in `~/.claude-go/settings.json`. Claude Code still runs its own
+  built-in read-only commands, such as `ls`, without a rule (inside the sandbox). Anything
+  else that is not allowed is denied, and the session never waits on a prompt. A headless
+  run whose tool call was denied still exits 0, so check its output, not only its status.
 - **Hooks stay on** (`disableAllHooks: false`), so a cloned repository's settings cannot
   switch off your hooks.
 - **Bash runs in Claude Code's sandbox** (`sandbox`). It contains commands you approve,
@@ -186,9 +192,9 @@ switch these back. To change one, edit the file in your clone.
   directory, `~/.claude`, claude-go's settings or this checkout's `bin`, `lib`, `config`
   and `claude`. They cannot read the key file, and they do not see `OPENCODE_GO_API_KEY`
   or the proxy key. Network access needs approval per host. Allow hosts with
-  `sandbox.network.allowedDomains` in `~/.claude-go/settings.json`. Each sandboxed
-  command still asks for permission (`autoAllowBashIfSandboxed: false`), because
-  Claude Code's default auto-allows them. The model cannot opt a command out of the
+  `sandbox.network.allowedDomains` in `~/.claude-go/settings.json`. Sandboxed commands
+  still need permission (`autoAllowBashIfSandboxed: false`), where Claude Code's default
+  allows them all. Only its built-in read-only commands, such as `ls`, run without it. The model cannot opt a command out of the
   sandbox (`allowUnsandboxedCommands: false`). Under Claude Code's default, it could do
   that and run an allowed command unsandboxed without a prompt. List commands that
   cannot work sandboxed, such as `docker` or a Slurm client, under
@@ -424,7 +430,9 @@ test/deny.sh           file tools cannot touch the key file or guardrails (real 
 test/attribution.sh    commit/PR attribution names claude-go and the model (real Claude Code)
 test/excluded.sh       sandbox.excludedCommands under strict mode (real Claude Code)
 test/catalog.sh        catalog -> litellm.yaml, malformed rows, sync-models
-test/release.sh        version and default tiers agree everywhere they are stated
+test/release.sh        version, default tiers and example models agree with their sources;
+                       every test is in a tier
+test/tiers             the tests each tier of test/all.sh runs
 test/pin.sh            LiteLLM's dependencies resolve as of the pinned date
 test/secrets.sh        keys never appear in process arguments
 test/uninstall.sh      install and uninstall in a throwaway HOME
