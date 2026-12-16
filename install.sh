@@ -79,7 +79,7 @@ command -v claude >/dev/null || note "Claude Code (claude) is not on PATH yet. I
 # ---------- 3. secrets / config ----------
 say "configuring $ENV_FILE"
 mkdir -p "$CONFIG_HOME"; chmod 700 "$CONFIG_HOME"
-if [[ -f $ENV_FILE ]] && grep -q '^OPENCODE_GO_API_KEY=.\+' "$ENV_FILE"; then
+if [[ -f $ENV_FILE ]] && grep -q '^OPENCODE_GO_API_KEY=..*' "$ENV_FILE"; then
   note "existing config kept (edit it directly to change keys or tiers)"
 else
   key="${OPENCODE_GO_API_KEY:-}"

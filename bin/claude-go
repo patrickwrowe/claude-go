@@ -85,6 +85,34 @@ done
   || { cg_err "missing $CG_REPO/claude/plugins/claude-go (the mandatory claude-go skill)"; exit 1; }
 
 cg_load_env
+# The model this session starts on (a --model argument wins), for attribution.
+CG_SESSION_MODEL="$CLAUDE_GO_MODEL"; prev=""
+for a in "$@"; do
+  [[ $a == -- ]] && break
+  [[ $prev == --model ]] && CG_SESSION_MODEL="$a"
+  [[ $a == --model=* ]] && CG_SESSION_MODEL="${a#--model=}"
+  prev="$a"
+done
+# A typo or a disabled model would only fail when that tier is first used,
+# for haiku quietly in background work (titles, summaries, Explore agent), and
+# Go's error for a --model one does not say that the catalog disables it.
+# Checked before the proxy starts, which can take seconds.
+tier_ok=1
+for v in $CG_TIER_VARS; do
+  if [[ -n ${!v:-} ]] && ! cg_model_enabled "$CG_REPO" "${!v}"; then
+    cg_err "${!v} ($v, from ${CG_ENV_FILE}) is not an enabled model in config/models.tsv; see: claude-go-ctl models"
+    tier_ok=0
+  fi
+done
+if [[ $CG_SESSION_MODEL != "$CLAUDE_GO_MODEL" ]] && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
+  case "${CG_SESSION_MODEL%%\[*}" in
+    best|fable) cg_err "$CG_SESSION_MODEL (--model) names a Claude model that claude-go's tiers do not map; use opus, sonnet, haiku, opusplan, default or a model from: claude-go-ctl models" ;;
+    *) cg_err "$CG_SESSION_MODEL (--model) is not an enabled model in config/models.tsv; see: claude-go-ctl models" ;;
+  esac
+  tier_ok=0
+fi
+[[ $tier_ok == 1 ]] || exit 1
+
 if [[ $stop_on_exit == 1 ]]; then
   # Set before starting so Ctrl-C during startup doesn't leave the proxy behind.
   # The EXIT trap also runs when we're killed by SIGINT/SIGTERM.
@@ -105,35 +133,11 @@ unset OPENCODE_GO_API_KEY LITELLM_MASTER_KEY CLAUDE_GO_ANTHROPIC_BASE CLAUDE_GO_
 
 # --- model tiers (Claude Code's opus/sonnet/haiku aliases map onto Go models) ---
 export ANTHROPIC_MODEL="$CLAUDE_GO_MODEL"                 # --model overrides this
-# The model this session starts on (a --model argument wins), for attribution.
-CG_SESSION_MODEL="$ANTHROPIC_MODEL"; prev=""
-for a in "$@"; do
-  [[ $a == -- ]] && break
-  [[ $prev == --model ]] && CG_SESSION_MODEL="$a"
-  [[ $a == --model=* ]] && CG_SESSION_MODEL="${a#--model=}"
-  prev="$a"
-done
 export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_GO_OPUS_MODEL"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_GO_SONNET_MODEL"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_GO_HAIKU_MODEL"  # background tasks, titles, Explore
 if [[ -n ${CLAUDE_GO_SUBAGENT_MODEL:-} ]]; then export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_GO_SUBAGENT_MODEL"; fi
 if [[ -n ${CLAUDE_GO_COMPACT_WINDOW:-} ]]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_GO_COMPACT_WINDOW"; fi
-# A typo or a disabled model would only fail when that tier is first used,
-# for haiku quietly in background work (titles, summaries, Explore agent), and
-# Go's error for a --model one does not say that the catalog disables it.
-tier_ok=1
-for v in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \
-         ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do
-  if [[ -n ${!v:-} ]] && ! cg_model_enabled "$CG_REPO" "${!v}"; then
-    cg_err "${!v} ($v, from ${CG_ENV_FILE}) is not an enabled model in config/models.tsv; see: claude-go-ctl models"
-    tier_ok=0
-  fi
-done
-if [[ $CG_SESSION_MODEL != "$ANTHROPIC_MODEL" ]] && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
-  cg_err "$CG_SESSION_MODEL (--model) is not an enabled model in config/models.tsv; see: claude-go-ctl models"
-  tier_ok=0
-fi
-[[ $tier_ok == 1 ]] || exit 1
 
 # --- Go client etiquette ---
 # Go asks for a stable per-conversation session ID in x-opencode-session (routing +

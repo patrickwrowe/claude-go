@@ -56,6 +56,19 @@ done
 
 echo "== every test runs in a tier"
 # test/tiers lists the tests of each tier of test/all.sh, and the helpers they source.
+known_tiers="$(sed -n 's/.*case "\$tier" in \([a-z|]*\)).*/\1/p' "$here/test/all.sh" | tr '|' ' ')"
+check "test/all.sh names its tiers (found: $known_tiers)" test -n "$known_tiers"
+while read -r tier names; do
+  case "$tier" in ""|"#"*) continue ;; esac
+  if [[ $tier == helpers ]]; then
+    for helper in $names; do
+      sourced_by="$(grep -lE "^[[:space:]]*\. .*/$helper\.sh\"?\$" "$here"/test/*.sh | grep -v "/$helper\.sh\$")"
+      check "test/$helper.sh, a helper, is sourced by a test" test -n "$sourced_by"
+    done
+  else
+    check "test/tiers' tier \"$tier\" is one test/all.sh runs" eval '[[ " $known_tiers " == *" $tier "* ]]'
+  fi
+done <"$here/test/tiers"
 listed="$(awk '!/^#/ && NF > 1 { $1 = ""; print }' "$here/test/tiers" | tr ' ' '\n')"
 for script in "$here"/test/*.sh; do
   name="$(basename "$script" .sh)"

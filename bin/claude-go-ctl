@@ -23,7 +23,8 @@ Proxy
 Models
   models                     list catalog models, protocols and current tier mapping
   test [MODEL...]            live round-trip through proxy -> Go (default: the models your tiers use; a few tokens)
-  sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when they differ)
+  sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when it lists a
+                             retired model, a changed protocol, or an enabled model Go no longer allows)
   regen                      regenerate config/litellm.yaml from config/models.tsv (restarts a running proxy)
 
 Maintenance
@@ -76,8 +77,9 @@ cmd_test() {
   if [[ ${#models[@]} -eq 0 ]]; then
     for name in $CG_TIER_VARS; do
       model_id="${!name:-}"; model_id="${model_id%%\[*}"
-      case " ${models[*]-} opus sonnet haiku " in *" $model_id "*) continue ;; esac
-      [[ -n $model_id ]] && models+=("$model_id")
+      if [[ -z $model_id ]] || cg_tier_alias "$model_id"; then continue; fi
+      case " ${models[*]-} " in *" $model_id "*) continue ;; esac
+      models+=("$model_id")
     done
   fi
   local sid; sid="$(cg_uuid)"; local rc=0 m out t0 t1
@@ -88,7 +90,7 @@ cmd_test() {
       -H "anthropic-version: 2023-06-01" -H "x-opencode-session: $sid" \
       -d "{\"model\":\"$m\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ok\"}]}")" || true
     t1=$(date +%s)
-    if grep -q '"type":"message"\|"type": "message"' <<<"$out" && ! grep -q '"type":"error"' <<<"$out"; then
+    if grep -Eq '"type": ?"message"' <<<"$out" && ! grep -q '"type":"error"' <<<"$out"; then
       printf '  OK    %-28s %2ss\n' "$m" "$((t1 - t0))"
     else
       printf '  FAIL  %-28s %s\n' "$m" "$(tr -d '\n' <<<"$out" | cut -c1-240)"; rc=1
@@ -128,6 +130,13 @@ cmd_doctor() {
     for b in bwrap socat; do
       command -v $b >/dev/null && ok "$b (sandbox)" || warn "$b not on PATH: Bash runs unsandboxed (install bubblewrap and socat)"
     done
+    # The trial Claude Code makes before it sandboxes a command.
+    local bwrap_out
+    if command -v bwrap >/dev/null && ! bwrap_out="$(bwrap --unshare-user --unshare-net --dev-bind / / /bin/true 2>&1)"; then
+      no "bubblewrap cannot build a sandbox here (${bwrap_out%%$'\n'*}), so Claude Code would run Bash unsandboxed."
+      printf '        On Ubuntu 23.10 and later, AppArmor stops it. Install an AppArmor profile for bubblewrap,\n'
+      printf '        or allow unprivileged user namespaces: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0\n'
+    fi
   fi
   local lb lv pinned; pinned="$(cat "$CG_REPO/config/LITELLM_VERSION")"
   if lb="$(cg_litellm_bin 2>/dev/null)"; then
@@ -149,7 +158,13 @@ cmd_doctor() {
   cg_load_env
   [[ ${#OPENCODE_GO_API_KEY} -gt 10 ]] && ok "OPENCODE_GO_API_KEY set" || no "OPENCODE_GO_API_KEY looks empty"
   [[ -f $CG_REPO/config/litellm.yaml ]] && ok "config/litellm.yaml ($(grep -c '^  - model_name:' "$CG_REPO/config/litellm.yaml") models)" || no "config/litellm.yaml missing (claude-go-ctl regen)"
-  if [[ $CG_REPO/config/models.tsv -nt $CG_REPO/config/litellm.yaml ]]; then warn "models.tsv is newer than litellm.yaml (claude-go-ctl regen)"; fi
+  local generated; generated="$(mktemp)"
+  if ! bash "$CG_REPO/scripts/gen-config.sh" "$CG_REPO/config/models.tsv" "$generated" >/dev/null 2>&1; then
+    no "config/models.tsv has errors (claude-go-ctl regen names them)"
+  elif ! cmp -s "$generated" "$CG_REPO/config/litellm.yaml"; then
+    warn "config/litellm.yaml is not what config/models.tsv generates (claude-go-ctl regen)"
+  fi
+  rm -f "$generated"
   local name m
   for name in $CG_TIER_VARS; do
     m="${!name:-}"
@@ -178,7 +193,7 @@ cmd_doctor() {
       # retired model passes the catalog check above and fails on first use.
       for name in $CG_TIER_VARS; do
         m="${!name:-}"; m="${m%%\[*}"
-        case "$m" in ""|opus|sonnet|haiku) continue ;; esac
+        if [[ -z $m ]] || cg_tier_alias "$m"; then continue; fi
         { grep -qF "\"id\":\"$m\"" <<<"$live" || grep -qF "\"id\": \"$m\"" <<<"$live"; } \
           || no "$name=$m is no longer offered by Go (run: claude-go-ctl update, or choose another in $CG_ENV_FILE)"
       done ;;
@@ -206,15 +221,20 @@ cmd_update() {
     echo "LiteLLM pin changed ($before-> $after); reinstalling"
     bash "$CG_REPO/install.sh" --litellm-only
   fi
-  cmd_regen
+  # The pulled code regenerates and restarts: this shell still holds the functions it read before.
+  exec "$CG_REPO/bin/claude-go-ctl" regen
 }
 
 cmd_env() {
   echo "config file: $CG_ENV_FILE"
-  local settings=""
-  [[ -f $CG_ENV_FILE ]] && settings="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$CG_ENV_FILE" \
-    | grep -v -E '^(OPENCODE_GO_API_KEY|LITELLM_MASTER_KEY)=' || true)"
-  if [[ -n $settings ]]; then printf '%s\n' "$settings"; else echo "(no settings besides the keys: each one has its default)"; fi
+  local settings
+  if [[ ! -f $CG_ENV_FILE ]]; then echo "(no env file: every setting has its default)"
+  else
+    # Every assignment the sourced file makes, indented or after export too, and no line that names a key.
+    settings="$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$CG_ENV_FILE" \
+      | grep -v -E 'OPENCODE_GO_API_KEY|LITELLM_MASTER_KEY' || true)"
+    if [[ -n $settings ]]; then printf '%s\n' "$settings"; else echo "(no settings besides the keys: each one has its default)"; fi
+  fi
   cg_load_settings
   echo "upstream: $OPENCODE_GO_BASE"
   echo "port: $CLAUDE_GO_PORT"

@@ -19,12 +19,9 @@ BIN_DIR="${CLAUDE_GO_BIN_DIR:-$HOME/.local/bin}"
 LITELLM_OWNER="$CG_STATE_HOME/litellm-installed-by-claude-go"
 
 # Removing LiteLLM under a running proxy would leave that proxy serving from a
-# deleted install, so stop here unless the proxy is gone.
-stop_ok=1
-"$REPO/bin/claude-go-ctl" stop || stop_ok=0
-live_pid="$( set +eu; cg_load_settings >/dev/null 2>&1; cg_proxy_pid )" || live_pid=""
-if [[ $stop_ok == 0 || -n $live_pid ]]; then
-  cg_err "could not stop the proxy${live_pid:+ (pid $live_pid is still running)}. Nothing was removed."
+# deleted install. stop fails while the pid file names a live LiteLLM, on any port.
+if ! "$REPO/bin/claude-go-ctl" stop; then
+  cg_err "could not stop the proxy. Nothing was removed."
   cg_err "stop it, then run uninstall.sh again."
   exit 1
 fi
@@ -43,7 +40,12 @@ if [[ -f $LITELLM_OWNER ]] && ! uv_bin="$(cg_uv 2>/dev/null)"; then
   cg_err "run 'uv tool uninstall litellm' once uv is on your PATH."
 elif uv_bin="$(cg_uv 2>/dev/null)" && "$uv_bin" tool list 2>/dev/null | grep -q '^litellm '; then
   if [[ -f $LITELLM_OWNER ]]; then
-    "$uv_bin" tool uninstall litellm && rm -f "$LITELLM_OWNER" && echo "uninstalled LiteLLM"
+    if "$uv_bin" tool uninstall litellm; then
+      rm -f "$LITELLM_OWNER"; echo "uninstalled LiteLLM"
+    else
+      litellm_left=1
+      cg_err "LiteLLM left installed: uv tool uninstall litellm failed."
+    fi
   else
     echo "kept LiteLLM: claude-go did not install it (uv tool uninstall litellm removes it)"
   fi
@@ -63,12 +65,16 @@ purge() {
   rm -rf "$dir"; echo "deleted $dir"
 }
 
+# A LiteLLM left behind above makes the exit status say so, and keeps the state
+# directory: it holds the record that claude-go installed it, which a later
+# uninstall needs to remove it.
+rc=$litellm_left
 if [[ $PURGE == 1 ]]; then
-  # The purge deletes the record that claude-go installed LiteLLM, so a LiteLLM
-  # left behind above makes the exit status say so.
-  rc=$litellm_left
-  for d in "$CG_CONFIG_HOME" "$CG_STATE_HOME" "$CLAUDE_GO_HOME"; do purge "$d" || rc=1; done
-  exit $rc
+  dirs=("$CG_CONFIG_HOME" "$CLAUDE_GO_HOME")
+  if [[ $litellm_left == 1 ]]; then echo "kept $CG_STATE_HOME: LiteLLM is still installed"
+  else dirs+=("$CG_STATE_HOME"); fi
+  for d in "${dirs[@]}"; do purge "$d" || rc=1; done
 else
   echo "kept $CG_CONFIG_HOME (keys) and $CLAUDE_GO_HOME (sessions); use --purge to delete"
 fi
+exit $rc

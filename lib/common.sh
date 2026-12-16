@@ -6,6 +6,7 @@ CG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/claude-go"
 CG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/claude-go"
 CG_ENV_FILE="${CLAUDE_GO_ENV_FILE:-$CG_CONFIG_HOME/env}"
 CG_PID_FILE="$CG_STATE_HOME/proxy.pid"
+CG_PROXY_VERSION_FILE="$CG_STATE_HOME/proxy.version"   # the claude-go VERSION that started it
 CG_LOG_FILE="$CG_STATE_HOME/proxy.log"
 CG_LOCK_DIR="$CG_STATE_HOME/start.lock"
 
@@ -15,10 +16,16 @@ CG_TIER_VARS="CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE
 cg_err()  { printf 'claude-go: %s\n' "$*" >&2; }
 cg_info() { [[ -n ${CLAUDE_GO_QUIET:-} ]] || printf 'claude-go: %s\n' "$*" >&2; }
 
-# Is $2 an enabled model in the catalog in $1 (or an opus/sonnet/haiku alias)?
+# Is $1 one of Claude Code's model aliases that resolve through claude-go's tiers?
+cg_tier_alias() {
+  case "$1" in opus|sonnet|haiku|opusplan|default) return 0 ;; esac
+  return 1
+}
+
+# Is $2 an enabled model in the catalog in $1 (or a tier alias)?
 cg_model_enabled() {
   local id="${2%%\[*}" mid proto enabled rest   # drop a "[1m]"-style suffix
-  case "$id" in opus|sonnet|haiku) return 0 ;; esac
+  cg_tier_alias "$id" && return 0
   while IFS=$'\t' read -r mid proto enabled rest; do
     [[ $mid == "$id" && $enabled == yes ]] && return 0
   done <"$1/config/models.tsv"
@@ -146,23 +153,36 @@ cg_proxy_healthy() {
   cg_curl_auth "$LITELLM_MASTER_KEY" -sf -m 5 -o /dev/null "$CG_URL/v1/models"
 }
 
-cg_proxy_pid() {
+# The pid in the pid file when that process is alive and is a LiteLLM, on
+# whatever port. kill -0 succeeds for any PID the OS may have recycled since our
+# last write, so check the command line too. Match args rather than comm: comm
+# is the interpreter (python3) for env-shebang installs and a full path on macOS.
+cg_proxy_recorded_pid() {
   [[ -f $CG_PID_FILE ]] || return 1
-  local pid; pid="$(cat "$CG_PID_FILE")"
+  local pid args; pid="$(cat "$CG_PID_FILE")"
   kill -0 "$pid" 2>/dev/null || return 1
-  # kill -0 succeeds for any PID the OS may have recycled since our last write,
-  # so check the command line too. Match args rather than comm: comm is the
-  # interpreter (python3) for env-shebang installs and a full path on macOS.
-  local args; args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
-  [[ $args == *litellm* && $args == *"--port ${CLAUDE_GO_PORT:-}"* ]] && printf '%s\n' "$pid"
+  args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
+  [[ $args == *litellm* ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+# The recorded proxy, when it serves the port the config names.
+cg_proxy_pid() {
+  local pid; pid="$(cg_proxy_recorded_pid)" || return 1
+  [[ $(ps -o args= -p "$pid" 2>/dev/null) == *"--port ${CLAUDE_GO_PORT:-}"* ]] && printf '%s\n' "$pid"
 }
 
 # The proxy reads the env file (keys, upstream) and litellm.yaml only when it
 # starts. Say so when either changed since, e.g. a rotated key or a new upstream
-# that the running proxy is not using. The pid file is written at start.
+# that the running proxy is not using, or when another claude-go version
+# started it. The pid and version files are written at start.
 cg_proxy_stale_warning() {
   local repo="$1" f
   [[ -f $CG_PID_FILE ]] || return 0
+  if [[ $(cat "$CG_PROXY_VERSION_FILE" 2>/dev/null) != "$(cat "$repo/VERSION")" ]]; then
+    cg_err "the running proxy was started by another version of claude-go; run: claude-go-ctl restart"
+    return 0
+  fi
   for f in "$CG_ENV_FILE" "$repo/config/litellm.yaml"; do
     if [[ $f -nt $CG_PID_FILE ]]; then
       cg_err "the running proxy still uses the $(basename "$f") from before your last change; run: claude-go-ctl restart"
@@ -228,6 +248,7 @@ _cg_proxy_start_locked() {
       LITELLM_LOCAL_MODEL_COST_MAP=True "${cmd[@]}" >>"$CG_LOG_FILE" 2>&1 </dev/null &
       echo $! >"$CG_PID_FILE" )
   fi
+  cp "$repo/VERSION" "$CG_PROXY_VERSION_FILE"
   CG_PROXY_STARTED=1
 
   local i
@@ -242,17 +263,27 @@ _cg_proxy_start_locked() {
   return 1
 }
 
+# Forgets the pid file only once no LiteLLM it names is alive: uninstall.sh
+# relies on that before it removes LiteLLM.
 cg_proxy_stop() {
   local pid
   if pid="$(cg_proxy_pid)"; then
     kill "$pid" 2>/dev/null
     for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
-    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null
+      for _ in 1 2 3 4; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    fi
+    if kill -0 "$pid" 2>/dev/null; then cg_err "proxy (pid $pid) did not exit"; return 1; fi
     echo "stopped proxy (pid $pid)"
+  elif pid="$(cg_proxy_recorded_pid)"; then
+    cg_err "$CG_PID_FILE names a running LiteLLM (pid $pid) that is not on port $CLAUDE_GO_PORT:"
+    cg_err "the port changed since it started? stop it with: kill $pid"
+    return 1
   else
     echo "proxy not running (no live pid in $CG_PID_FILE)"
   fi
-  rm -f "$CG_PID_FILE"
+  rm -f "$CG_PID_FILE" "$CG_PROXY_VERSION_FILE"
 }
 
 # ---------- plain claude's ~/.claude ----------

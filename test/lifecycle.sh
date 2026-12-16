@@ -58,7 +58,9 @@ env >"$HOME/claude.env"
 exit "${FAKE_CLAUDE_RC:-0}"
 EOF
 chmod +x "$work/bin/"*
-printf 'OPENCODE_GO_API_KEY=test\nLITELLM_MASTER_KEY=sk-test\nCLAUDE_GO_PORT=%s\n' "$PORT" >"$work/config/claude-go/env"
+# Written as a person might: a comment, export, an indented line. The file is sourced.
+printf '# claude-go test config\nOPENCODE_GO_API_KEY=test\nexport LITELLM_MASTER_KEY=sk-test\nexport CLAUDE_GO_PORT=%s\n  CLAUDE_GO_COMPACT_WINDOW=120000\n' \
+  "$PORT" >"$work/config/claude-go/env"
 chmod 600 "$work/config/claude-go/env"
 
 run() {
@@ -115,13 +117,26 @@ for model_arg in "--model glm-5.3x" --model=beam-contributor; do
 done
 out="$(run "$here/bin/claude-go" -p hi --model kimi-k3.1-pro 2>&1)"
 check "an enabled --model passes through" grep -qF 'claude args: [-p][hi][--model][kimi-k3.1-pro]' <<<"$out"
+for alias in opusplan default; do
+  out="$(run "$here/bin/claude-go" -p hi --model "$alias" 2>&1)"
+  check "--model $alias, an alias claude-go's tiers resolve, passes through" grep -qF "claude args: [-p][hi][--model][$alias]" <<<"$out"
+done
+out="$(run "$here/bin/claude-go" -p hi --model best 2>&1)"; rc=$?
+check "--model best is refused as a Claude model" eval '[[ $rc != 0 ]] && grep -q "names a Claude model" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+stop
+for refused in "--model glm-5.3x" "CLAUDE_GO_HAIKU_MODEL=nope"; do
+  # shellcheck disable=SC2086
+  case "$refused" in --*) out="$(run "$here/bin/claude-go" -p hi $refused 2>&1)" ;; *) out="$(run env "$refused" "$here/bin/claude-go" -p hi 2>&1)" ;; esac
+  check "a refused ${refused%% *} starts no proxy" eval '! grep -q "starting LiteLLM" <<<"$out" && ! up'
+done
 # With no arguments, test sends one request to each model a tier uses: here the
 # default tier and haiku are set, sonnet repeats the default, and opus keeps its default.
 out="$(run env CLAUDE_GO_MODEL=glm-5.3 CLAUDE_GO_SONNET_MODEL=glm-5.3 'CLAUDE_GO_HAIKU_MODEL=hy4-flash[1m]' "$here/bin/claude-go-ctl" test 2>&1)"
 got="$(awk '$1 == "OK" || $1 == "FAIL" {print $2}' <<<"$out" | tr '\n' ' ')"
 check "test's default models are the tiers', each once (got: $got)" eval '[[ $got == "glm-5.3 kimi-k3.1-pro hy4-flash " ]]'
 out="$(run "$here/bin/claude-go-ctl" env 2>&1)"
-check "env prints the settings the file sets, and no comment or key" eval 'grep -qx "CLAUDE_GO_PORT=$PORT" <<<"$out" && ! grep -qE "^#|_KEY=" <<<"$out"'
+check "env prints the settings the file sets, exported or indented too, and no comment or key" \
+  eval 'grep -qx "export CLAUDE_GO_PORT=$PORT" <<<"$out" && grep -qx "  CLAUDE_GO_COMPACT_WINDOW=120000" <<<"$out" && ! grep -qE "#|_KEY" <<<"$out"'
 out="$(run "$here/bin/claude-go" --help 2>&1)"
 check "second run reuses proxy" eval '! grep -q "starting LiteLLM" <<<"$out"'
 check "--help goes to claude" grep -qF 'claude args: [--help]' <<<"$out"
@@ -132,6 +147,13 @@ check "a proxy older than the env file is flagged" grep -q "claude-go-ctl restar
 run "$here/bin/claude-go-ctl" restart >/dev/null 2>&1
 out="$(run "$here/bin/claude-go" -p hi 2>&1)"
 check "...and not after a restart" eval '! grep -q "claude-go-ctl restart" <<<"$out"'
+# claude-go 0.1.0 recorded no version; a proxy it started must be flagged too.
+for recorded in 0.1.0 none; do
+  if [[ $recorded == none ]]; then rm -f "$state/proxy.version"; else echo "$recorded" >"$state/proxy.version"; fi
+  out="$(run "$here/bin/claude-go" -p hi 2>&1)"
+  check "a proxy started by another claude-go version (recorded: $recorded) is flagged" grep -q "another version of claude-go; run: claude-go-ctl restart" <<<"$out"
+done
+run "$here/bin/claude-go-ctl" restart >/dev/null 2>&1
 # stop must work with a config the other commands refuse, so uninstall.sh can stop the proxy.
 printf 'CLAUDE_GO_PORT=%s\n' "$PORT" >"$work/no-keys.env"; chmod 600 "$work/no-keys.env"
 for refused in OPENCODE_GO_BASE=https://opencode.ai/zen/go CLAUDE_GO_ENV_FILE="$work/no-keys.env"; do
@@ -264,6 +286,44 @@ stop; PATH="$nosetsid" ctrl_c -p hi; sleep 1
 check "SIGINT to claude-go's group leaves proxy up" up
 kill -HUP "$(pidfile)" 2>/dev/null; sleep 1
 check "SIGHUP to the proxy leaves it up" up
+stop
+
+echo "== doctor"
+# A copy of the checkout whose catalog can be edited.
+mkdir -p "$work/repo"; cp -R "$here/bin" "$here/lib" "$here/config" "$here/scripts" "$here/claude" "$here/VERSION" "$work/repo/"
+touch -t 203001010000 "$work/repo/config/models.tsv"
+out="$(run env OPENCODE_GO_BASE=http://127.0.0.1:9 "$work/repo/bin/claude-go-ctl" doctor 2>&1)"
+check "doctor: a catalog newer than litellm.yaml, but generating it, needs no regen" eval '! grep -q "claude-go-ctl regen" <<<"$out"'
+printf 'new-model\tchat\tyes\tnote\n' >>"$work/repo/config/models.tsv"
+out="$(run env OPENCODE_GO_BASE=http://127.0.0.1:9 "$work/repo/bin/claude-go-ctl" doctor 2>&1)"
+check "doctor: a catalog that generates something else needs a regen" grep -q "litellm.yaml is not what config/models.tsv generates" <<<"$out"
+if [[ $(uname -s) == Linux ]]; then
+  # bwrap stand-ins: one fails as bubblewrap does under Ubuntu's AppArmor restriction.
+  mkdir -p "$work/bwrap-fails" "$work/bwrap-works"
+  printf '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' >"$work/bwrap-fails/bwrap"
+  printf '#!/bin/sh\nexit 0\n' >"$work/bwrap-works/bwrap"
+  chmod +x "$work/bwrap-fails/bwrap" "$work/bwrap-works/bwrap"
+  out="$(run env PATH="$work/bwrap-fails:$PATH" OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go-ctl" doctor 2>&1)"
+  check "doctor fails when bubblewrap cannot build a sandbox, with the cause and both remedies" \
+    eval 'grep -q "FAIL.*bubblewrap cannot build a sandbox here (bwrap: setting up uid map: Permission denied)" <<<"$out" \
+          && grep -q "AppArmor profile for bubblewrap" <<<"$out" && grep -q "apparmor_restrict_unprivileged_userns=0" <<<"$out"'
+  out="$(run env PATH="$work/bwrap-works:$PATH" OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go-ctl" doctor 2>&1)"
+  check "...and not when it can" eval '! grep -q "cannot build a sandbox" <<<"$out"'
+fi
+stop
+
+echo "== update"
+# A checkout and the repository it pulls from, whose next commit changes regen.
+upstream="$work/upstream"; mkdir -p "$upstream"
+cp -R "$here/bin" "$here/lib" "$here/config" "$here/scripts" "$here/claude" "$here/VERSION" "$here/install.sh" "$upstream/"
+git_quiet() { git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+git_quiet -C "$upstream" init && git_quiet -C "$upstream" add -A && git_quiet -C "$upstream" commit -m one
+git_quiet clone "$upstream" "$work/clone"
+sed -e 's/^cmd_regen() {$/cmd_regen() { echo "regen by the pulled code"/' "$upstream/bin/claude-go-ctl" >"$work/ctl.new"
+cat "$work/ctl.new" >"$upstream/bin/claude-go-ctl"
+git_quiet -C "$upstream" commit -am two
+out="$(run "$work/clone/bin/claude-go-ctl" update 2>&1)"
+check "update regenerates with the code it pulled" grep -q "regen by the pulled code" <<<"$out"
 stop
 
 echo "== start lock"

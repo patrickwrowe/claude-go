@@ -42,6 +42,10 @@ FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh 2>/dev/null", "descr
 REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh 2>/dev/null)'
 check "with a redirect to /dev/null in the same call, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
 
+FAKE_TOOL='{"name": "Bash", "input": {"command": "sh run.sh >out.txt", "description": "run the probe"}}' \
+REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --allowedTools 'Bash(sh run.sh >out.txt)'
+check "with a redirect to a file in the repository, the excluded command runs sandboxed" test -e "$case_dir/repo/ran-here" -a ! -e "$case_dir/home/outside-repo"
+
 echo "== an excluded command still needs permission"
 REPO_SETUP="$probe" HOME_SETUP="$user_excludes" turn --permission-mode dontAsk
 check "not allowed, dontAsk refuses it" eval '[[ ! -e $case_dir/home/outside-repo && -n $(tool_result) ]]'

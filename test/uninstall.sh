@@ -21,6 +21,7 @@ cat >"$work/bin/uv" <<'EOF'
 #!/usr/bin/env bash
 echo "uv $*" >>"$HOME/uv.log"
 if [[ "$1 $2" == "tool list" && -n ${FAKE_LITELLM:-} ]]; then echo "litellm v$FAKE_LITELLM"; echo "- litellm"; fi
+[[ "$1 $2" == "tool uninstall" ]] && exit "${FAKE_UV_UNINSTALL_RC:-0}"
 exit 0
 EOF
 chmod +x "$work/bin/uv"
@@ -99,6 +100,13 @@ check "uninstall removes the LiteLLM it installed" grep -q "tool uninstall litel
 fresh_home; echo 1 >"$marker"
 in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >/dev/null 2>&1
 check "...and forgets that it did, so a later uninstall keeps the user's own LiteLLM" test ! -e "$marker"
+for purge_arg in "" --purge; do
+  fresh_home; echo 1 >"$marker"
+  # shellcheck disable=SC2086
+  in_home FAKE_LITELLM=1.80.0 FAKE_UV_UNINSTALL_RC=2 bash "$here/uninstall.sh" $purge_arg >"$work/out" 2>&1; rc=$?
+  check "uv tool uninstall fails${purge_arg:+ ($purge_arg)}: uninstall says so, exits non-zero, and keeps the marker" \
+    eval '[[ $rc != 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ -f $marker ]]'
+done
 
 echo "== uv not on PATH"
 fresh_home; echo 1 >"$marker"; cp "$work/bin/uv" "$H/.local/bin/uv"
@@ -106,10 +114,11 @@ HOME_PATH=/usr/bin:/bin in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >/
 check "uv in ~/.local/bin only: uninstall still removes the LiteLLM it installed" grep -q "tool uninstall litellm" "$H/uv.log"
 fresh_home; echo 1 >"$marker"
 HOME_PATH=/usr/bin:/bin in_home bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
-check "no uv at all: uninstall says LiteLLM was left installed, and keeps the marker" eval '[[ $rc == 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ -f $marker ]]'
+check "no uv at all: uninstall says LiteLLM was left installed, exits non-zero, and keeps the marker" eval '[[ $rc != 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ -f $marker ]]'
 fresh_home; echo 1 >"$marker"
 HOME_PATH=/usr/bin:/bin in_home bash "$here/uninstall.sh" --purge >"$work/out" 2>&1; rc=$?
-check "...and --purge says so, purges the rest, and exits non-zero" eval '[[ $rc != 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ ! -e $H/.config/claude-go ]]'
+check "...and --purge says so, keeps the marker, purges the rest, and exits non-zero" \
+  eval '[[ $rc != 0 ]] && grep -q "LiteLLM left installed" "$work/out" && [[ -f $marker && ! -e $H/.config/claude-go ]]'
 fresh_home
 HOME_PATH=/usr/bin:/bin in_home bash "$here/bin/claude-go-ctl" doctor >"$work/out" 2>&1; rc=$?
 check "no uv at all: doctor says so and still reaches its summary" eval '[[ $rc != 0 ]] && grep -q "uv not found" "$work/out" && grep -q "^doctor: problems found" "$work/out"'
@@ -129,6 +138,11 @@ fresh_home; echo 'x=(' >>"$H/.config/claude-go/env"; echo 1 >"$marker"; fake_pro
 in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
 check "a stop that fails: uninstall says so, exits non-zero, and removes nothing" \
   eval '[[ $rc != 0 ]] && grep -q "could not stop the proxy" "$work/out" && [[ -L $H/.local/bin/claude-go ]] && ! grep -q "tool uninstall" "$H/uv.log" 2>/dev/null'
+kill "$proxy_pid" 2>/dev/null
+fresh_home; echo 'CLAUDE_GO_PORT=4195' >>"$H/.config/claude-go/env"; echo 1 >"$marker"; fake_proxy
+in_home FAKE_LITELLM=1.80.0 bash "$here/uninstall.sh" >"$work/out" 2>&1; rc=$?
+check "a proxy on a port the env file no longer names: uninstall exits non-zero and removes nothing" \
+  eval '[[ $rc != 0 ]] && kill -0 "$proxy_pid" && [[ -L $H/.local/bin/claude-go && -f $H/.local/state/claude-go/proxy.pid ]] && ! grep -q "tool uninstall" "$H/uv.log" 2>/dev/null'
 kill "$proxy_pid" 2>/dev/null
 
 echo
