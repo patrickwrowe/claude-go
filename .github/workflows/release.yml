@@ -1,6 +1,8 @@
-# Tag each new version once ci passes on main, with its CHANGELOG.md section as the release notes.
+# Tag a new version when a person asks for it: a ci run on main started by hand
+# (gh workflow run ci.yml --ref main) that passes tags that commit, with its CHANGELOG.md section
+# as the release notes. Runs started by a push, a pull request or the schedule never release.
 # The version is the VERSION file; test/release.sh holds it equal to the changelog's newest
-# release, so a push that does not bump it tags nothing.
+# release, so a run on a commit that does not bump it tags nothing.
 name: release
 on:
   workflow_run:
@@ -9,15 +11,15 @@ on:
     branches: [main]
 permissions:
   contents: write
-# One run at a time, so two merges close together cannot both create a release. GitHub keeps
-# one queued run per group: a newer one replaces an older queued one, and the next commit that
-# carries the same VERSION releases it.
+# One run at a time, so two dispatched runs close together cannot both create a release. GitHub keeps
+# one queued run per group: a newer one replaces an older queued one, and a later dispatched run
+# on a commit that carries the same VERSION releases it.
 concurrency:
   group: release
   cancel-in-progress: false
 jobs:
   tag:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

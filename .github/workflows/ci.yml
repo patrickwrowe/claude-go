@@ -26,7 +26,7 @@ on:
 permissions:
   contents: read
 # A newer run on a branch replaces its run. Every run on main is a group of its own, so each
-# finishes and each merge commit has its own result for release.yml.
+# finishes, and a run dispatched to release (release.yml) is never replaced by a later push.
 concurrency:
   group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true

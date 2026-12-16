@@ -7,7 +7,12 @@ each live text model into the catalog row claude-go would write for it, and
 reports where the catalog differs. Embedding and decision models are left
 out: Claude Code cannot drive them.
 
-Usage: sync-models.py CATALOG.tsv < models.json   (exit 1 when they differ)
+Usage: sync-models.py CATALOG.tsv < models.json
+
+Exits 1 only when the catalog holds something wrong: a model Go no longer
+offers, a protocol Go has changed, or an enabled model Go now marks as training
+on requests or free tier. A model Go has added is printed with its line, and on
+its own exits 0: nothing breaks until someone wants it.
 """
 import json
 import sys
@@ -73,7 +78,7 @@ def main():
         print("catalog is in sync.")
         return 0
     print("\nThen run: claude-go-ctl regen")
-    return 1
+    return 1 if (gone or moved or unsafe) else 0
 
 
 if __name__ == "__main__":

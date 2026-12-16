@@ -3,8 +3,9 @@
 # catalog, and a malformed catalog row must stop generation instead of being
 # skipped or turned into a second deployment. scripts/sync-models.py must turn
 # Go's live model list (test/fixtures/go-models.json, Go's own answer of
-# 2026-12-16 cut to the fields the script reads) into the right rows and name
-# every way a catalog can differ from it. Needs bash, awk and python3.
+# 2026-12-16 cut to the fields the script reads) into the right rows, name
+# every way a catalog can differ from it, and fail only when the catalog is
+# wrong, not when Go has added a model. Needs bash, awk and python3.
 #
 # Usage: test/catalog.sh
 set -uo pipefail
@@ -66,12 +67,27 @@ grep $'\t' <<<"$rows" >"$work/synced.tsv"
 if out="$(sync "$work/synced.tsv")" && grep -q 'catalog is in sync' <<<"$out"; then pass "a catalog made of those rows is in sync (exit 0)"
 else bad "a catalog made of those rows is in sync (got: ${out:0:200})"; fi
 
-# One of each way to differ: a retired id, a missing model, a stale protocol, a
-# model that now trains on requests but is still enabled.
+# A model Go added harms nobody: its line is printed, and the exit status is 0.
+grep -v $'^qwen4-max\t' "$work/synced.tsv" >"$work/added.tsv"
+out="$(sync "$work/added.tsv")"; rc=$?
+[[ $rc == 0 ]] && grep -q $'^qwen4-max\tmessages\tyes' <<<"$out" && pass "a model Go added alone prints its line and exits 0" \
+  || bad "a model Go added alone prints its line and exits 0 (got $rc)"
+# Each way the catalog can be wrong exits 1 on its own: a retired id, a stale
+# protocol, a model that now trains on requests but is still enabled.
+for wrong in retired protocol training; do
+  case "$wrong" in
+    retired)  { cat "$work/synced.tsv"; printf 'kimi-k2.7-code\tchat\tyes\tretired\n'; } >"$work/wrong.tsv" ;;
+    protocol) sed -e $'s/^glm-5.3\tchat/glm-5.3\tmessages/' "$work/synced.tsv" >"$work/wrong.tsv" ;;
+    training) sed -e $'s/^beam-contributor\tchat\tno/beam-contributor\tchat\tyes/' "$work/synced.tsv" >"$work/wrong.tsv" ;;
+  esac
+  sync "$work/wrong.tsv" >/dev/null; rc=$?
+  [[ $rc == 1 ]] && pass "a catalog with a $wrong row exits 1" || bad "a catalog with a $wrong row exits 1 (got $rc)"
+done
+# All at once, with a model Go added: each is named.
 { grep -v $'^qwen4-max\t' "$work/synced.tsv" | sed -e $'s/^glm-5.3\tchat/glm-5.3\tmessages/' -e $'s/^beam-contributor\tchat\tno/beam-contributor\tchat\tyes/'
   printf 'kimi-k2.7-code\tchat\tyes\tretired\n'; } >"$work/stale.tsv"
 out="$(sync "$work/stale.tsv")"; rc=$?
-[[ $rc == 1 ]] && pass "a catalog that differs exits 1" || bad "a catalog that differs exits 1 (got $rc)"
+[[ $rc == 1 ]] && pass "a catalog that is wrong exits 1" || bad "a catalog that is wrong exits 1 (got $rc)"
 grep -q $'^qwen4-max\tmessages\tyes' <<<"$out" && pass "...and prints the row of a model Go added" || bad "...and prints the row of a model Go added"
 grep -q '^  - kimi-k2.7-code$' <<<"$out" && pass "...names a model Go retired" || bad "...names a model Go retired"
 grep -q '^  glm-5.3: messages -> chat$' <<<"$out" && pass "...names a protocol that changed" || bad "...names a protocol that changed"
