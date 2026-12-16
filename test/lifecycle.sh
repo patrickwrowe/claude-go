@@ -115,11 +115,11 @@ for model_arg in "--model glm-5.3x" --model=beam-contributor; do
 done
 out="$(run "$here/bin/claude-go" -p hi --model kimi-k3.1-pro 2>&1)"
 check "an enabled --model passes through" grep -qF 'claude args: [-p][hi][--model][kimi-k3.1-pro]' <<<"$out"
-# With no arguments, test sends one request per protocol: the first enabled model of each in the catalog.
-want="$(awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 && $3=="yes" && !seen[$2]++ {print $1}' "$here/config/models.tsv" | tr '\n' ' ')"
-out="$(run "$here/bin/claude-go-ctl" test 2>&1)"
+# With no arguments, test sends one request to each model a tier uses: here the
+# default tier and haiku are set, sonnet repeats the default, and opus keeps its default.
+out="$(run env CLAUDE_GO_MODEL=glm-5.3 CLAUDE_GO_SONNET_MODEL=glm-5.3 'CLAUDE_GO_HAIKU_MODEL=hy4-flash[1m]' "$here/bin/claude-go-ctl" test 2>&1)"
 got="$(awk '$1 == "OK" || $1 == "FAIL" {print $2}' <<<"$out" | tr '\n' ' ')"
-check "test's default models come from the catalog (want: $want got: $got)" eval '[[ -n $want && $got == "$want" ]]'
+check "test's default models are the tiers', each once (got: $got)" eval '[[ $got == "glm-5.3 kimi-k3.1-pro hy4-flash " ]]'
 out="$(run "$here/bin/claude-go-ctl" env 2>&1)"
 check "env prints the settings the file sets, and no comment or key" eval 'grep -qx "CLAUDE_GO_PORT=$PORT" <<<"$out" && ! grep -qE "^#|_KEY=" <<<"$out"'
 out="$(run "$here/bin/claude-go" --help 2>&1)"

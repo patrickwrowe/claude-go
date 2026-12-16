@@ -28,7 +28,7 @@ The first tagged release. 0.1.0 was the untagged state of `main` up to 2026-11-0
   protocol and the privacy setting taken from Go's model list, and exits 1 when the catalog
   differs. It no longer sends the Go key, and runs without an env file: the model list is
   public. The weekly CI run calls it.
-- `claude-go-ctl test` with no models tests the first enabled catalog model of each protocol.
+- `claude-go-ctl test` with no models tests the models your tiers use, each once.
 - `claude-go-ctl env` prints the settings the env file sets, then the upstream and port in use,
   where it used to print the template's comment lines too.
 - `install.sh` ends by saying when doctor found problems, instead of "Done", and when its bin

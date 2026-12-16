@@ -147,7 +147,7 @@ else
 fi
 [[ $bin_on_path == 1 ]] || printf '  export PATH="%s:$PATH"   # %s is not on your PATH yet\n' "$BIN_DIR" "$BIN_DIR"
 cat <<EOF
-  claude-go-ctl test            # live round-trip, one model per protocol (a few tokens)
+  claude-go-ctl test            # live round-trip for the models your tiers use (a few tokens)
   claude-go                     # Claude Code on Go models (default model: see claude-go-ctl models)
   claude-go --model <id>        # any id from claude-go-ctl models
   claude-go-ctl models          # everything available + tier mapping

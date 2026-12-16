@@ -22,8 +22,7 @@ Proxy
 
 Models
   models                     list catalog models, protocols and current tier mapping
-  test [MODEL...]            live round-trip through proxy -> Go (default: the first enabled catalog model
-                             of each protocol; uses a few tokens)
+  test [MODEL...]            live round-trip through proxy -> Go (default: the models your tiers use; a few tokens)
   sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when they differ)
   regen                      regenerate config/litellm.yaml from config/models.tsv (restarts a running proxy)
 
@@ -72,10 +71,14 @@ cmd_models() {
 cmd_test() {
   cg_load_env
   cg_proxy_start "$CG_REPO"
-  local models=("$@") model_id
+  local models=("$@") name model_id
+  # With no arguments, the models this installation's tiers use, each once.
   if [[ ${#models[@]} -eq 0 ]]; then
-    while read -r model_id; do models+=("$model_id"); done < <(
-      awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 && $3=="yes" && !seen[$2]++ {print $1}' "$CG_REPO/config/models.tsv")
+    for name in $CG_TIER_VARS; do
+      model_id="${!name:-}"; model_id="${model_id%%\[*}"
+      case " ${models[*]-} opus sonnet haiku " in *" $model_id "*) continue ;; esac
+      [[ -n $model_id ]] && models+=("$model_id")
+    done
   fi
   local sid; sid="$(cg_uuid)"; local rc=0 m out t0 t1
   for m in "${models[@]}"; do
@@ -148,7 +151,7 @@ cmd_doctor() {
   [[ -f $CG_REPO/config/litellm.yaml ]] && ok "config/litellm.yaml ($(grep -c '^  - model_name:' "$CG_REPO/config/litellm.yaml") models)" || no "config/litellm.yaml missing (claude-go-ctl regen)"
   if [[ $CG_REPO/config/models.tsv -nt $CG_REPO/config/litellm.yaml ]]; then warn "models.tsv is newer than litellm.yaml (claude-go-ctl regen)"; fi
   local name m
-  for name in CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL; do
+  for name in $CG_TIER_VARS; do
     m="${!name:-}"
     [[ -z $m ]] && continue
     if cg_model_enabled "$CG_REPO" "$m"; then ok "$name $m"; else no "$name=$m is not an enabled model in config/models.tsv"; fi
@@ -173,7 +176,7 @@ cmd_doctor() {
     200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted"
       # The catalog is a file in this checkout and Go retires models. A tier on a
       # retired model passes the catalog check above and fails on first use.
-      for name in CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL; do
+      for name in $CG_TIER_VARS; do
         m="${!name:-}"; m="${m%%\[*}"
         case "$m" in ""|opus|sonnet|haiku) continue ;; esac
         { grep -qF "\"id\":\"$m\"" <<<"$live" || grep -qF "\"id\": \"$m\"" <<<"$live"; } \
@@ -228,8 +231,9 @@ cmd_gastown() {
 #    checks, which trusts a Claude model with every command. claude-go refuses
 #    --dangerously-skip-permissions. dontAsk never waits on a prompt (so an
 #    unattended agent can't hang) and denies anything not allowed in
-#    ~/.claude-go/settings.json "permissions.allow" -- list what polecats need
-#    there, e.g. ["Edit", "Bash(git commit:*)", "Bash(npm test:*)"].
+#    ~/.claude-go/settings.json "permissions.allow", apart from Claude Code's
+#    own read-only commands such as ls -- list what polecats need there,
+#    e.g. ["Edit", "Bash(git commit:*)", "Bash(npm test:*)"].
 {
   "version": 1,
   "agents": {

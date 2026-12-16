@@ -9,6 +9,9 @@ CG_PID_FILE="$CG_STATE_HOME/proxy.pid"
 CG_LOG_FILE="$CG_STATE_HOME/proxy.log"
 CG_LOCK_DIR="$CG_STATE_HOME/start.lock"
 
+# The settings that each name a model, in the order they are shown.
+CG_TIER_VARS="CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL"
+
 cg_err()  { printf 'claude-go: %s\n' "$*" >&2; }
 cg_info() { [[ -n ${CLAUDE_GO_QUIET:-} ]] || printf 'claude-go: %s\n' "$*" >&2; }
 

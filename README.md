@@ -24,7 +24,7 @@ git clone https://github.com/patrickwrowe/claude-go.git ~/src/claude-go
 cd ~/src/claude-go
 ./install.sh                  # prompts for your OpenCode Go key (https://opencode.ai/auth)
 export PATH="$HOME/.local/bin:$PATH"   # only if install.sh says ~/.local/bin is not on your PATH
-claude-go-ctl test            # live check: one model per protocol, a few tokens
+claude-go-ctl test            # live check of the models your tiers use, a few tokens
 claude-go                     # Claude Code on Go (default model: see claude-go-ctl models)
 ```
 
@@ -391,6 +391,7 @@ it `v<version>` and publishes that section as the release notes.
 | `proxy exited during startup` | `claude-go-ctl logs`; usually a YAML typo after editing the catalog: `claude-go-ctl regen` |
 | `port 4141 is in use` | set `CLAUDE_GO_PORT` in `~/.config/claude-go/env` |
 | `Model ... isn't included in OpenCode Go` | Go retired that model. `claude-go-ctl doctor` names the tier that uses it: `claude-go-ctl update` fetches the current catalog and defaults, or set the tier in `~/.config/claude-go/env` |
+| `This OpenCode Go model is hosted outside Europe and the United States` | your Go workspace blocks that model's hosting region: an owner can allow it in the Go console, or pick another model |
 | 401 from upstream | wrong Go key: edit `~/.config/claude-go/env`, `claude-go-ctl restart` |
 | `the running proxy still uses the env from before your last change` | the proxy reads keys and config only at start: `claude-go-ctl restart` (this ends in-flight requests of other claude-go sessions) |
 | 429 / usage limit | Go quota for that model is exhausted; switch model or wait for the 5-hour window |
