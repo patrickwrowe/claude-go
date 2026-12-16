@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # config/models.tsv -> config/litellm.yaml: the committed YAML must match the
 # catalog, and a malformed catalog row must stop generation instead of being
-# skipped or turned into a second deployment. Needs bash and awk only.
+# skipped or turned into a second deployment. scripts/sync-models.py must turn
+# Go's live model list (test/fixtures/go-models.json, Go's own answer of
+# 2026-12-16 cut to the fields the script reads) into the right rows and name
+# every way a catalog can differ from it. Needs bash, awk and python3.
 #
 # Usage: test/catalog.sh
 set -uo pipefail
@@ -37,6 +40,36 @@ reject "duplicate id, even disabled"   $'kimi-k3\tchat\tno\tagain'              
 reject "unknown protocol"              $'new-model\tmesages\tyes\tnote'              'unknown protocol'
 reject "unknown protocol, disabled row" $'new-model\tresponse\tno\tnote'             'unknown protocol'
 reject "id that would break the YAML"  $'bad: id\tmessages\tyes\tnote'               'may only use letters'
+
+echo "== sync-models derives catalog rows from Go's live model list"
+live="$here/test/fixtures/go-models.json"
+sync() { python3 "$here/scripts/sync-models.py" "$1" <"$live"; }
+rows="$(sync /dev/null)"
+# has_row <description> <row>: the exact line sync-models prints for a new model
+has_row() { if grep -qxF "$2" <<<"$rows"; then pass "$1"; else bad "$1 (no line: $2)"; fi; }
+has_row "a Messages model is forwarded as it is"          $'qwen3.8-flash\tmessages\tyes\tGo allowance $30/month; zero data retention'
+has_row "a Chat Completions model is translated"          $'kimi-k3.1-pro\tchat\tyes\tGo allowance $60/month; zero data retention'
+has_row "a Responses model is translated"                 $'gpt-5.6-luna\tresponses\tyes\tGo allowance $15/month; not ZDR, see Go\'s privacy table'
+has_row "Messages wins when Go serves a model both ways"  $'minimax-m4\tmessages\tyes\tGo allowance $15/month; not ZDR, see Go\'s privacy table'
+has_row "a model LiteLLM cannot speak to goes to Messages" $'gemini-4-argon\tmessages\tyes\tGo allowance $15/month; not ZDR, see Go\'s privacy table'
+has_row "a model that trains on requests is disabled"     $'beam-contributor\tchat\tno\tTRAINS ON YOUR DATA; disabled by default'
+has_row "a free-tier model is disabled"                   $'subq-savant-1.4-free\tresponses\tno\tfree tier, which Go serves to OpenCode only; disabled'
+if grep -Eq 'embedding|decision|jev-' <<<"$rows"; then bad "embedding and decision models are left out"; else pass "embedding and decision models are left out"; fi
+
+grep $'\t' <<<"$rows" >"$work/synced.tsv"
+if out="$(sync "$work/synced.tsv")" && grep -q 'catalog is in sync' <<<"$out"; then pass "a catalog made of those rows is in sync (exit 0)"
+else bad "a catalog made of those rows is in sync (got: ${out:0:200})"; fi
+
+# One of each way to differ: a retired id, a missing model, a stale protocol, a
+# model that now trains on requests but is still enabled.
+{ grep -v $'^qwen4-max\t' "$work/synced.tsv" | sed -e $'s/^glm-5.3\tchat/glm-5.3\tmessages/' -e $'s/^beam-contributor\tchat\tno/beam-contributor\tchat\tyes/'
+  printf 'kimi-k2.7-code\tchat\tyes\tretired\n'; } >"$work/stale.tsv"
+out="$(sync "$work/stale.tsv")"; rc=$?
+[[ $rc == 1 ]] && pass "a catalog that differs exits 1" || bad "a catalog that differs exits 1 (got $rc)"
+grep -q $'^qwen4-max\tmessages\tyes' <<<"$out" && pass "...and prints the row of a model Go added" || bad "...and prints the row of a model Go added"
+grep -q '^  - kimi-k2.7-code$' <<<"$out" && pass "...names a model Go retired" || bad "...names a model Go retired"
+grep -q '^  glm-5.3: messages -> chat$' <<<"$out" && pass "...names a protocol that changed" || bad "...names a protocol that changed"
+grep -q '^  beam-contributor: TRAINS ON YOUR DATA' <<<"$out" && pass "...names an enabled model that trains on requests" || bad "...names an enabled model that trains on requests"
 
 echo
 if [[ $fail == 0 ]]; then echo "all catalog checks passed"; else echo "SOME CATALOG CHECKS FAILED"; fi

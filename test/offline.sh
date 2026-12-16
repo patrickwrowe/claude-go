@@ -13,7 +13,8 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOCK_PORT="${MOCK_PORT:-8765}"
 PROXY_PORT="${PROXY_PORT:-4199}"
-work="$(mktemp -d)"
+# shellcheck source=realclaude.sh
+. "$here/test/realclaude.sh"
 export MOCK_LOG="$work/upstream.jsonl" MOCK_KEY="test-go-key"
 export CLAUDE_GO_ANTHROPIC_BASE="http://127.0.0.1:$MOCK_PORT"
 export CLAUDE_GO_OPENAI_BASE="http://127.0.0.1:$MOCK_PORT/v1"
@@ -43,7 +44,7 @@ done
 curl -sf "http://127.0.0.1:$PROXY_PORT/health/liveliness" >/dev/null || { tail -30 "$work/litellm.log"; echo "proxy did not start"; exit 1; }
 
 echo "== raw /v1/messages requests (one model per protocol)"
-for m in minimax-m3 kimi-k2.7-code gpt-5.6-luna; do
+for m in minimax-m3 kimi-k3.1-pro gpt-5.6-luna; do
   for s in false true; do
     out="$(curl -s -m 60 "http://127.0.0.1:$PROXY_PORT/v1/messages" \
       -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "content-type: application/json" \
@@ -57,7 +58,7 @@ done
 echo "== what reached upstream"
 python3 - "$MOCK_LOG" <<'PY' || fail=1
 import json, sys
-want = {"minimax-m3": "/v1/messages", "kimi-k2.7-code": "/v1/chat/completions", "gpt-5.6-luna": "/v1/responses"}
+want = {"minimax-m3": "/v1/messages", "kimi-k3.1-pro": "/v1/chat/completions", "gpt-5.6-luna": "/v1/responses"}
 rows = [json.loads(l) for l in open(sys.argv[1])]
 ok = True
 for model, path in want.items():
@@ -82,7 +83,7 @@ sys.exit(0 if ok else 1)
 PY
 
 echo "== one failing request, one upstream attempt (Claude Code does the retrying)"
-for m in minimax-m3 kimi-k2.7-code gpt-5.6-luna; do
+for m in minimax-m3 kimi-k3.1-pro gpt-5.6-luna; do
   for st in 429 500; do
     code="$(curl -s -o /dev/null -w '%{http_code}' -m 60 "http://127.0.0.1:$PROXY_PORT/v1/messages" \
       -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "content-type: application/json" \
@@ -97,7 +98,7 @@ if [[ -n "$CLAUDE_BIN" ]]; then
   echo "== real Claude Code turns through the proxy ($("$CLAUDE_BIN" --version 2>/dev/null))"
   # Every turn runs in $work, whose CLAUDE.md must survive translation to each protocol.
   echo "CLAUDE-MD-CANARY: project instructions" >"$work/CLAUDE.md"
-  for m in minimax-m3 kimi-k2.7-code gpt-5.6-luna; do
+  for m in minimax-m3 kimi-k3.1-pro gpt-5.6-luna; do
     out="$(cd "$work" && ANTHROPIC_BASE_URL="http://127.0.0.1:$PROXY_PORT" ANTHROPIC_AUTH_TOKEN="$LITELLM_MASTER_KEY" \
       ANTHROPIC_API_KEY="" CLAUDE_CONFIG_DIR="$work/claude-config" \
       ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: sess-cc" \
@@ -131,7 +132,7 @@ PY
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if '"sess-cc"' in l]
 ok = True
-for model in ("minimax-m3", "kimi-k2.7-code", "gpt-5.6-luna"):
+for model in ("minimax-m3", "kimi-k3.1-pro", "gpt-5.6-luna"):
     hits = [r for r in rows if r["model"] == model]
     good = hits and all(r.get("has_claude_md") for r in hits)
     tag = "\033[32mPASS\033[0m" if good else "\033[31mFAIL\033[0m"

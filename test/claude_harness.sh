@@ -11,7 +11,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${HARNESS_PORT:-4197}"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || true)}"
 [[ -n $CLAUDE_BIN ]] || { echo "skipping: claude (Claude Code) not found; set CLAUDE_BIN"; exit 0; }
-work="$(mktemp -d)"
+# shellcheck source=realclaude.sh
+. "$here/test/realclaude.sh"
 
 fail=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }

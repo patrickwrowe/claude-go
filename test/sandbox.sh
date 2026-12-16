@@ -11,6 +11,7 @@ set -uo pipefail
 if [[ $(uname -s) == Linux ]] && ! { command -v bwrap && command -v socat; } >/dev/null; then
   echo "skipping: the sandbox needs bubblewrap and socat on Linux (e.g. apt-get install bubblewrap socat)"; exit 0
 fi
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 keyfile="$work/config/claude-go/env"

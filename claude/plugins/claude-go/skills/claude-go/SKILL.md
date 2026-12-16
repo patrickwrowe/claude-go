@@ -71,8 +71,9 @@ environment with `env`, `printenv` or `set`. Check one non-secret variable inste
   all one beside or above the directory you work in.
 - If a change seems lost, first compare the path you wrote with the path you read. The
   tools do not drop writes silently.
-- Bash runs in a sandbox. "Read-only file system", "Operation not permitted" or a
-  refused connection there is the sandbox, not a broken tool or service: report it.
+- Bash normally runs in a sandbox. "Read-only file system", "Operation not permitted"
+  or a refused connection there is most often the sandbox at work. Do not retry the
+  command another way: report it with the exact error, and let the user decide.
   A command the user exempted from the sandbox leaves it only when run on its own:
   no `cd`, `$(...)` or redirect to a file in the same call.
 

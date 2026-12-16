@@ -68,7 +68,7 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/models"):
             return self._json(200, {"object": "list", "data": [
                 {"id": m, "object": "model"} for m in
-                ["minimax-m3", "qwen3.8-flash", "kimi-k2.7-code", "glm-5.2", "gpt-5.6-luna", "brand-new-model"]]})
+                ["minimax-m3", "qwen3.8-flash", "kimi-k3.1-pro", "glm-5.3", "gpt-5.6-luna", "brand-new-model"]]})
         self._json(404, {"error": "not found"})
 
     def do_POST(self):

@@ -5,21 +5,22 @@ MiMo, Grok and more, while plain `claude` keeps using your Anthropic subscriptio
 
 ```
 claude           ->  api.anthropic.com                          (your subscription, unchanged)
-claude-go        ->  LiteLLM on 127.0.0.1:4141  ->  opencode.ai/zen/go
-                        |- qwen*, minimax-*   : Anthropic Messages, forwarded as-is
+claude-go        ->  LiteLLM on 127.0.0.1:4141  ->  opencode.ai/inference/go
+                        |- qwen*, minimax-m3, minimax-m4 : Anthropic Messages, forwarded as-is
                         |- glm, kimi, deepseek, mimo, longcat, hy : translated to Chat Completions
-                        '- grok, gpt-5.6-luna : translated to the Responses API
+                        '- grok, gpt-*-luna, muse-ember : translated to the Responses API
 ```
 
-Claude Code only speaks the Anthropic Messages API, and only the Qwen and MiniMax
-models on Go do too. A local [LiteLLM](https://docs.litellm.ai/) proxy translates
-for the rest, so one `claude-go` command reaches the whole catalog, including tool
-calls. Everything is plain bash plus a pinned LiteLLM, installed per machine from this repo.
+Claude Code only speaks the Anthropic Messages API, and only some models on Go speak it
+natively (`claude-go-ctl models` lists each model's protocol). A local
+[LiteLLM](https://docs.litellm.ai/) proxy translates for the rest, so one `claude-go`
+command reaches the whole catalog, including tool calls. Everything is plain bash plus a
+pinned LiteLLM, installed per machine from this repo.
 
 ## Quick start
 
 ```bash
-git clone <your-remote>/claude-go.git ~/src/claude-go
+git clone https://github.com/patrickwrowe/claude-go.git ~/src/claude-go
 cd ~/src/claude-go
 ./install.sh                  # prompts for your OpenCode Go key (https://opencode.ai/auth)
 claude-go-ctl test            # live check: one model per protocol, a few tokens
@@ -29,13 +30,14 @@ claude-go                     # Claude Code on Go (default model: minimax-m3)
 Requirements: Linux or macOS (WSL on Windows), `bash`, `curl`, `git`, and Claude Code.
 On Linux, also `bubblewrap` and `socat` for the Bash sandbox (see Guardrails).
 The installer offers to install [uv](https://docs.astral.sh/uv/) if missing, then uses
-it to install the pinned LiteLLM into an isolated tool environment.
+it to install the pinned LiteLLM into an isolated tool environment. CI runs this install
+and the tests on Ubuntu 24.04 and macOS 15 (see Releases and CI).
 
 ## Daily use
 
 ```bash
 claude-go                               # interactive, default model
-claude-go --model kimi-k2.7-code        # any id from `claude-go-ctl models`
+claude-go --model kimi-k3.1-pro         # any id from `claude-go-ctl models`
 claude-go -p "summarize this repo"      # headless
 claude-go --resume                      # resume an earlier claude-go session
 claude-go --once -p "summarize this"    # stop the proxy afterwards (CI, one-shot runs)
@@ -56,7 +58,7 @@ three tier models, and `/model <id>` switches to any other catalog model.
 | `claude-go-ctl status` / `start` / `stop` / `restart` | proxy lifecycle (`claude-go` starts it on demand) |
 | `claude-go-ctl logs [-f]` | proxy log (`~/.local/state/claude-go/proxy.log`) |
 | `claude-go-ctl doctor` | dependencies, config, key, upstream, proxy |
-| `claude-go-ctl sync-models` | diff the catalog against Go's live `/v1/models` |
+| `claude-go-ctl sync-models` | compare the catalog with Go's live `/v1/models`; prints the line for each new model, exits 1 on a difference |
 | `claude-go-ctl regen` | rebuild `config/litellm.yaml` after editing the catalog |
 | `claude-go-ctl update` | `git pull`, reinstall LiteLLM if the pin changed, regen, restart |
 | `claude-go-ctl gastown` | print a Gas Town agent preset for claude-go |
@@ -71,13 +73,13 @@ Secrets and personal settings live **outside the repo** in `~/.config/claude-go/
 | `OPENCODE_GO_API_KEY` | (required) | your Go key |
 | `LITELLM_MASTER_KEY` | generated | local key Claude Code uses to reach the proxy |
 | `CLAUDE_GO_MODEL` | `minimax-m3` | model at startup |
-| `CLAUDE_GO_OPUS_MODEL` | `kimi-k2.7-code` | `opus` alias, opus-tier subagents |
+| `CLAUDE_GO_OPUS_MODEL` | `kimi-k3.1-pro` | `opus` alias, opus-tier subagents |
 | `CLAUDE_GO_SONNET_MODEL` | `minimax-m3` | `sonnet` alias, sonnet-tier subagents |
 | `CLAUDE_GO_HAIKU_MODEL` | `qwen3.8-flash` | background work (titles, summaries), Explore agent |
 | `CLAUDE_GO_SUBAGENT_MODEL` | unset | force every subagent onto one model |
 | `CLAUDE_GO_COMPACT_WINDOW` | unset | compact earlier for smaller-context models |
 | `CLAUDE_GO_PORT` | `4141` | proxy port (127.0.0.1 only) |
-| `OPENCODE_GO_BASE` | `https://opencode.ai/zen/go` | upstream |
+| `OPENCODE_GO_BASE` | `https://opencode.ai/inference/go` | upstream |
 | `CLAUDE_GO_CONFIG_DIR` | `~/.claude-go` | Claude Code state for claude-go sessions |
 | `CLAUDE_GO_CUSTOM_HEADERS` | unset | extra request headers for Go, one `name: value` per line |
 
@@ -85,15 +87,19 @@ Secrets and personal settings live **outside the repo** in `~/.config/claude-go/
 `config/models.tsv`, such as a typo, a retired model or a disabled "contributor" model.
 Otherwise the mistake would only surface when that tier is first used, and for the haiku
 tier that happens quietly, in background work. `claude-go-ctl doctor` checks the tiers
-too. The aliases `opus`, `sonnet` and `haiku` and a `[1m]` suffix are accepted.
+too, and also against Go's live model list: Go retires models, and the catalog is a file
+in your clone. The aliases `opus`, `sonnet` and `haiku` and a `[1m]` suffix are accepted.
 
-Tier defaults favour models that are both capable and generous under Go's quotas.
-Qwen3.8 Max, Qwen3.7 Max, Kimi K3, GLM-5.3 and Grok have small quotas (a few hundred
-requests per 5 hours), so avoid them as the default or haiku tier.
+Tier defaults favour models that are both capable and generous under Go's allowance.
+Go gives each model a monthly figure, which `claude-go-ctl models` shows as
+`Go allowance $N/month`: the smaller the figure, the faster that model uses up the one
+allowance all models share. A $15 model such as Qwen4 Max, Kimi K3, GLM-5.4, Grok or GPT
+drains it four times as fast as the default `minimax-m3` at $60, so avoid those as the
+default or haiku tier.
 
 **Why a separate Claude Code config dir?** Settings, session history and `/model`
 choices live in Claude Code's config dir. Sharing `~/.claude` risks a Go model ID like
-`kimi-k2.7-code` ending up in plain `claude` sessions, where it fails, and mixes the
+`kimi-k3.1-pro` ending up in plain `claude` sessions, where it fails, and mixes the
 two setups' session histories. The installer offers to symlink `CLAUDE.md`, `skills/`,
 `agents/` and `commands/` from `~/.claude`, so your instructions and tooling carry over.
 Anything you decline, or create in `~/.claude` later, is invisible to claude-go.
@@ -136,9 +142,13 @@ deny rule cannot be approved. To change these files, edit them outside claude-go
 
 | protocol in catalog | LiteLLM model | upstream endpoint |
 |---|---|---|
-| `messages` | `anthropic/<id>` | `/v1/messages` (native) |
-| `chat` | `openai/<id>` | `/v1/chat/completions` |
-| `responses` | `openai/responses/<id>` | `/v1/responses` |
+| `messages` | `anthropic/<id>` | `/anthropic/v1/messages` (forwarded as-is) |
+| `chat` | `openai/<id>` | `/openai/v1/chat/completions` |
+| `responses` | `openai/responses/<id>` | `/openai/v1/responses` |
+
+Go's gateway also translates: its Messages endpoint answers for every text model. claude-go
+sends each model the API it speaks natively and relies on Go's translation only for a
+model LiteLLM has no client for (Gemini, listed as `messages`).
 
 Every deployment sends `User-Agent: claude-go/<version>`, because Go asks clients to
 identify themselves rather than use a generic SDK name. The proxy forwards client `x-*`
@@ -220,9 +230,13 @@ past any parser. Commands it cannot parse go to a person.
 
 ## Maintenance
 
-**New or retired Go models.** Run `claude-go-ctl sync-models`. For each new ID, look up
-its endpoint in the Endpoints table at https://opencode.ai/docs/go/, add a line to
-`config/models.tsv`, run `claude-go-ctl regen`, and commit.
+**New or retired Go models.** Run `claude-go-ctl sync-models`. It reads Go's live model
+list, prints the `config/models.tsv` line for each new model (protocol, and disabled when
+the model trains on requests), and names the lines to delete or change. Edit the catalog,
+run `claude-go-ctl regen` and `claude-go-ctl test <id>` for a new model, and commit. If a
+default tier's model was retired, change the default in `lib/common.sh`;
+`test/release.sh` then points at the two places that repeat it. A weekly CI run makes
+the same comparison and fails when the catalog has drifted.
 
 **LiteLLM upgrades.** The version is pinned in `config/LITELLM_VERSION`. LiteLLM
 1.82.7 and 1.82.8 on PyPI were compromised with a credential stealer in March 2026,
@@ -265,7 +279,12 @@ protocol.
 `test/catalog.sh` checks that the committed `config/litellm.yaml` matches
 `config/models.tsv`. It also checks that malformed rows stop generation: spaces instead of
 tabs, an `enabled` value other than `yes`/`no`, duplicate ids (LiteLLM would load-balance
-between them), unknown protocols, and ids that would break the YAML.
+between them), unknown protocols, and ids that would break the YAML. And it runs
+`scripts/sync-models.py` on a saved copy of Go's model list: each kind of model must get
+the right catalog line, and each way a catalog can differ must be named.
+`test/release.sh` holds the version equal in `VERSION`, both plugin manifests and
+`CHANGELOG.md`, and the default tiers equal in `lib/common.sh`, `config/env.example` and
+this README.
 `test/pin.sh` checks that `install.sh` resolves LiteLLM's dependencies as of
 `config/LITELLM_EXCLUDE_NEWER`, and that it refuses a malformed date.
 
@@ -292,12 +311,39 @@ talk to deliberately slow fake endpoints. Neither key may appear in any process'
 arguments. It also round-trips a key containing `' & | \ $ ;` and spaces through
 `install.sh`.
 
+`test/all.sh [hermetic|claude|offline]` runs a tier of these scripts and names the ones
+that failed. `hermetic` needs only bash, curl, git and python3; `claude` adds Claude Code
+(and bubblewrap and socat on Linux); `offline` adds the installed LiteLLM. A test that
+skips counts as a failure there. Run the `claude` and `offline` tiers from an ordinary
+shell: inside a Claude Code session the tests' throwaway directories land in Claude
+Code's own temporary directory, where its sandbox behaves differently, and the tests
+refuse to start.
+
+## Releases and CI
+
+`pixi.toml` and `pixi.lock` pin the tools the checks use (shellcheck, actionlint, Python):
+`pixi run lint`, `pixi run test`, `pixi run test-claude`, `pixi run test-offline`.
+claude-go itself does not need pixi.
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`, on Ubuntu
+24.04 and macOS 15. One job runs the lint and the hermetic tests in the pixi environment.
+The other starts from a machine with nothing installed: it installs Claude Code, runs
+`./install.sh --yes`, checks that the pinned LiteLLM serves the committed config, and runs
+the `claude` and `offline` tiers. No Go key is used. A weekly run repeats this against the
+newest Claude Code and compares the catalog with Go's live model list.
+
+The version is the `VERSION` file. To release, bump it in `VERSION` and both
+`claude/plugins/*/.claude-plugin/plugin.json`, run `claude-go-ctl regen` (the version is
+in the proxy's User-Agent), and move the *Unreleased* notes of `CHANGELOG.md` under the
+new version. When CI passes on `main` at that commit, `.github/workflows/release.yml` tags
+it `v<version>` and publishes that section as the release notes.
+
 ## Rollout plan
 
 1. **One machine, offline.** Clone, `./install.sh`, then `test/offline.sh` (confirms LiteLLM
    and Claude Code versions translate correctly on this machine).
 2. **Live.** `claude-go-ctl doctor`, then `claude-go-ctl test` and
-   `claude-go-ctl test qwen3.8-flash glm-5.2 deepseek-v4-flash` to sample each model family.
+   `claude-go-ctl test qwen3.8-flash glm-5.3 deepseek-v4.1-flash` to sample each model family.
 3. **Shadow use for a week.** Use `claude-go` for low-stakes work (docstrings, test
    scaffolding, log triage). Note which models handle Claude Code's tool use well, and
    adjust tiers in `~/.config/claude-go/env`. Watch usage at https://opencode.ai/auth.
@@ -319,14 +365,18 @@ arguments. It also round-trips a key containing `' & | \ $ ;` and spaces through
   and some Anthropic-specific request fields are dropped for Chat Completions and Responses
   models. The Qwen and MiniMax models avoid translation entirely, so start there if
   a translated model misbehaves.
-- **Context windows.** Claude Code applies its own default window to model names it
-  doesn't recognize. If a model errors on long sessions, set `CLAUDE_GO_COMPACT_WINDOW`.
+- **Context windows.** Claude Code does not know a Go model's window. It assumes 1M
+  tokens and says so at the start of each run (`Claude Code doesn't recognize the model`).
+  Most Go models have a 1M window. For one that does not, export
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS=<tokens>` before `claude-go`, which also ends the notice,
+  or set `CLAUDE_GO_COMPACT_WINDOW` to compact earlier.
 - In `-p` mode Claude Code prints `[claude-code:unrecognized_model]` for non-Anthropic
   model IDs. This is informational only.
-- **Privacy differs by model.** The Muse Spark "Contributor" models train on your prompts
-  and are disabled in the catalog. Grok and GPT 5.6 Luna have 30-day retention; most others
-  are zero-retention. Check the Privacy table on the Go docs page before sending
-  proprietary code.
+- **Privacy differs by model.** Models that train on your prompts (the "Contributor"
+  models) are disabled in the catalog, and `sync-models` flags one that is enabled.
+  `claude-go-ctl models` says which models Go serves with zero data retention. Go's
+  privacy table gives the retention period of the others: 30 to 55 days for the Grok, GPT,
+  Claude, Gemini and Muse models on 2026-12-16. Check it before sending proprietary code.
 
 ## Troubleshooting
 
@@ -334,6 +384,7 @@ arguments. It also round-trips a key containing `' & | \ $ ;` and spaces through
 |---|---|
 | `proxy exited during startup` | `claude-go-ctl logs`; usually a YAML typo after editing the catalog: `claude-go-ctl regen` |
 | `port 4141 is in use` | set `CLAUDE_GO_PORT` in `~/.config/claude-go/env` |
+| `Model ... isn't included in OpenCode Go` | Go retired that model. `claude-go-ctl doctor` names the tier that uses it: `claude-go-ctl update` fetches the current catalog and defaults, or set the tier in `~/.config/claude-go/env` |
 | 401 from upstream | wrong Go key: edit `~/.config/claude-go/env`, `claude-go-ctl restart` |
 | `the running proxy still uses the env from before your last change` | the proxy reads keys and config only at start: `claude-go-ctl restart` (this ends in-flight requests of other claude-go sessions) |
 | 429 / usage limit | Go quota for that model is exhausted; switch model or wait for the 5-hour window |
@@ -354,6 +405,12 @@ claude/plugins/        plugins loaded into every session (claude-go: the mandato
                        claude-go-guard: destructive commands)
 config/LITELLM_EXCLUDE_NEWER  date LiteLLM's dependencies are resolved as of
 scripts/gen-config.sh  catalog -> litellm.yaml
+scripts/sync-models.py Go's live model list -> the catalog lines to add, delete or change
+scripts/lint.sh        shellcheck and actionlint (pixi run lint)
+pixi.toml, pixi.lock   the tools the checks run with
+.github/workflows/     ci.yml (Linux and macOS), release.yml (tags VERSION once CI passes)
+CHANGELOG.md           what each release changed
+test/all.sh            runs a tier of the tests below: hermetic, claude or offline
 test/offline.sh        offline end-to-end test (mock Go + real LiteLLM + real Claude Code)
 test/mock_go.py        fake Go API (Messages, Chat Completions, Responses, tool calls)
 test/instructions.sh   which instruction files reach the model (fake proxy + real Claude Code)
@@ -365,8 +422,15 @@ test/guard.sh          destructive-command guard: decision table + real Claude C
 test/sandbox.sh        the Bash sandbox contains an allowed script (real Claude Code)
 test/deny.sh           file tools cannot touch the key file or guardrails (real Claude Code)
 test/attribution.sh    commit/PR attribution names claude-go and the model (real Claude Code)
+test/excluded.sh       sandbox.excludedCommands under strict mode (real Claude Code)
+test/catalog.sh        catalog -> litellm.yaml, malformed rows, sync-models
+test/release.sh        version and default tiers agree everywhere they are stated
+test/pin.sh            LiteLLM's dependencies resolve as of the pinned date
+test/secrets.sh        keys never appear in process arguments
+test/uninstall.sh      install and uninstall in a throwaway HOME
 test/fake_proxy.py     fake proxy that logs every request Claude Code sends
 test/claude_harness.sh shared harness for the real-Claude-Code tests
-install.sh / uninstall.sh
+test/realclaude.sh     work directory and timeout for the tests that run Claude Code
+test/fixtures/         Go's model list as served on 2026-12-16, cut to the fields used
 install.sh / uninstall.sh   (uninstall.sh --purge also deletes keys, state and sessions)
 ```

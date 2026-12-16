@@ -40,11 +40,23 @@ cg_load_env() {
   : "${OPENCODE_GO_API_KEY:?OPENCODE_GO_API_KEY missing from $CG_ENV_FILE}"
   : "${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY missing from $CG_ENV_FILE}"
 
-  OPENCODE_GO_BASE="${OPENCODE_GO_BASE:-https://opencode.ai/zen/go}"
+  OPENCODE_GO_BASE="${OPENCODE_GO_BASE:-https://opencode.ai/inference/go}"
   OPENCODE_GO_BASE="${OPENCODE_GO_BASE%/}"
-  # LiteLLM's anthropic provider appends /v1/messages itself; the OpenAI client wants the /v1 root.
-  export CLAUDE_GO_ANTHROPIC_BASE="$OPENCODE_GO_BASE"
-  export CLAUDE_GO_OPENAI_BASE="$OPENCODE_GO_BASE/v1"
+  if [[ $OPENCODE_GO_BASE == */zen/go ]]; then
+    cg_err "OPENCODE_GO_BASE=$OPENCODE_GO_BASE is Go's old base URL, which does not serve the paths claude-go now uses."
+    cg_err "delete that line from $CG_ENV_FILE (the default is https://opencode.ai/inference/go)."
+    return 1
+  fi
+  # Go serves each API under its own prefix. LiteLLM's anthropic provider appends
+  # /v1/messages itself; the OpenAI client wants the /v1 root.
+  export CLAUDE_GO_ANTHROPIC_BASE="$OPENCODE_GO_BASE/anthropic"
+  export CLAUDE_GO_OPENAI_BASE="$OPENCODE_GO_BASE/openai/v1"
+  # The default tiers, stated once: config/env.example and the README repeat
+  # them for people, and test/release.sh holds the three equal.
+  CLAUDE_GO_MODEL="${CLAUDE_GO_MODEL:-minimax-m3}"
+  CLAUDE_GO_OPUS_MODEL="${CLAUDE_GO_OPUS_MODEL:-kimi-k3.1-pro}"
+  CLAUDE_GO_SONNET_MODEL="${CLAUDE_GO_SONNET_MODEL:-minimax-m3}"
+  CLAUDE_GO_HAIKU_MODEL="${CLAUDE_GO_HAIKU_MODEL:-qwen3.8-flash}"
   CLAUDE_GO_PORT="${CLAUDE_GO_PORT:-4141}"
   CG_URL="http://127.0.0.1:$CLAUDE_GO_PORT"
 }
@@ -76,6 +88,19 @@ cg_litellm_bin() {
   [[ -z $b && -x $HOME/.local/bin/litellm ]] && b="$HOME/.local/bin/litellm"
   [[ -n $b ]] || { cg_err "litellm not found; re-run install.sh"; return 1; }
   printf '%s\n' "$b"
+}
+
+# A Python for claude-go's own scripts: python3 on PATH, else the interpreter of
+# the uv-installed LiteLLM, which every install has.
+cg_python() {
+  local py tooldir
+  py="$(command -v python3 || true)"
+  if [[ -z $py ]]; then
+    tooldir="$(uv tool dir 2>/dev/null || true)"
+    [[ -n $tooldir && -x $tooldir/litellm/bin/python ]] && py="$tooldir/litellm/bin/python"
+  fi
+  [[ -n $py ]] || { cg_err "no python3 found (install python3, or re-run install.sh)"; return 1; }
+  printf '%s\n' "$py"
 }
 
 cg_uuid() {

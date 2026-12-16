@@ -7,6 +7,7 @@
 #
 # Usage: test/deny.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 keyfile="$work/config/claude-go/env"

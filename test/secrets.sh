@@ -9,6 +9,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${SECRETS_TEST_PORT:-4192}"
 work="$(mktemp -d)"
 pids=()
+# shellcheck disable=SC2154  # p is the loop variable inside the trap string
 trap 'for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$work"' EXIT
 
 fail=0

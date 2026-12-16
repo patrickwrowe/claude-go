@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# What a release must hold equal. The version is the VERSION file: both plugin
+# manifests repeat it, and CHANGELOG.md's newest release is that version, so
+# .github/workflows/release.yml tags a commit only when its notes exist. The
+# default tiers and upstream are stated in lib/common.sh: config/env.example
+# and the README repeat them for people, and each default tier is an enabled
+# model of the catalog. Needs bash only.
+#
+# Usage: test/release.sh
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+fail=0
+pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=1; }
+check() { local name="$1"; shift; if "$@"; then pass "$name"; else bad "$name"; fi; }
+
+version="$(cat "$here/VERSION")"
+echo "== version $version"
+check "VERSION is MAJOR.MINOR.PATCH" eval '[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+for plugin in claude-go claude-go-guard; do
+  check "claude/plugins/$plugin states it" grep -qF "\"version\": \"$version\"" "$here/claude/plugins/$plugin/.claude-plugin/plugin.json"
+done
+newest="$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$here/CHANGELOG.md" | head -1)"
+check "CHANGELOG.md's newest release is $version (found: ${newest:-none})" test "$newest" = "$version"
+
+echo "== defaults"
+printf 'OPENCODE_GO_API_KEY=k\nLITELLM_MASTER_KEY=k\n' >"$work/env"; chmod 600 "$work/env"
+# A clean environment, so the caller's own CLAUDE_GO_* settings are not read as the defaults.
+defaults="$(env -i PATH="$PATH" HOME="$work" CLAUDE_GO_ENV_FILE="$work/env" bash -c '
+  . "$1/lib/common.sh"; cg_load_env || exit 1
+  printf "%s\n" "CLAUDE_GO_MODEL=$CLAUDE_GO_MODEL" "CLAUDE_GO_OPUS_MODEL=$CLAUDE_GO_OPUS_MODEL" \
+    "CLAUDE_GO_SONNET_MODEL=$CLAUDE_GO_SONNET_MODEL" "CLAUDE_GO_HAIKU_MODEL=$CLAUDE_GO_HAIKU_MODEL" \
+    "OPENCODE_GO_BASE=$OPENCODE_GO_BASE"' _ "$here")"
+check "lib/common.sh states five defaults" eval '[[ $(grep -c "=." <<<"$defaults") == 5 ]]'
+# shellcheck source=../lib/common.sh
+. "$here/lib/common.sh"
+while IFS='=' read -r name value; do
+  check "config/env.example shows $name=$value" grep -qE "^# $name=$value( |\$)" "$here/config/env.example"
+  check "README.md shows $name as $value" grep -qF "| \`$name\` | \`$value\` |" "$here/README.md"
+  [[ $name == OPENCODE_GO_BASE ]] || check "$value is an enabled model of the catalog" cg_model_enabled "$here" "$value"
+done <<<"$defaults"
+
+echo
+if [[ $fail == 0 ]]; then echo "all release checks passed"; else echo "SOME RELEASE CHECKS FAILED"; fi
+exit $fail

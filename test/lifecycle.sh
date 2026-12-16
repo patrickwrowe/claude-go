@@ -12,6 +12,7 @@ set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${LIFECYCLE_PORT:-4198}"
+MOCK_PORT="${LIFECYCLE_MOCK_PORT:-4196}"
 work="$(mktemp -d)"
 state="$work/state/claude-go"
 
@@ -95,6 +96,15 @@ out="$(run env CLAUDE_GO_MODEL=opus CLAUDE_GO_HAIKU_MODEL='glm-5.3-flash[1m]' "$
 check "aliases and [1m] suffixes are accepted" grep -qF 'claude args: [-p][hi]' <<<"$out"
 out="$(run env CLAUDE_GO_HAIKU_MODEL=nope OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go-ctl" doctor 2>&1)"
 check "doctor reports the bad tier" grep -q "CLAUDE_GO_HAIKU_MODEL=nope is not an enabled model" <<<"$out"
+out="$(run env OPENCODE_GO_BASE=https://opencode.ai/zen/go "$here/bin/claude-go" -p hi 2>&1)"; rc=$?
+check "the old upstream base URL is refused with the fix" eval '[[ $rc != 0 ]] && grep -q "delete that line" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+# test/mock_go.py's model list has minimax-m3 and not glm-5.3-flash, which the catalog enables.
+MOCK_LOG="$work/mock.jsonl" python3 "$here/test/mock_go.py" "$MOCK_PORT" >/dev/null 2>&1 & mock_pid=$!
+for _ in $(seq 1 40); do curl -sf -m 1 -o /dev/null "http://127.0.0.1:$MOCK_PORT/v1/models" && break; sleep 0.25; done
+out="$(run env CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash OPENCODE_GO_BASE="http://127.0.0.1:$MOCK_PORT" "$here/bin/claude-go-ctl" doctor 2>&1)"
+kill "$mock_pid" 2>/dev/null
+check "doctor flags a tier whose model Go has retired" grep -q "CLAUDE_GO_HAIKU_MODEL=glm-5.3-flash is no longer offered by Go" <<<"$out"
+check "...and not a tier Go still offers" eval '! grep -q "CLAUDE_GO_MODEL=minimax-m3 is no longer" <<<"$out"'
 out="$(run "$here/bin/claude-go" --help 2>&1)"
 check "second run reuses proxy" eval '! grep -q "starting LiteLLM" <<<"$out"'
 check "--help goes to claude" grep -qF 'claude args: [--help]' <<<"$out"

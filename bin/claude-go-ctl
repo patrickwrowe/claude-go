@@ -23,7 +23,7 @@ Proxy
 Models
   models                     list catalog models, protocols and current tier mapping
   test [MODEL...]            live round-trip through proxy -> Go (defaults: one per protocol; uses a few tokens)
-  sync-models                diff config/models.tsv against Go's live /v1/models
+  sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when they differ)
   regen                      regenerate config/litellm.yaml from config/models.tsv (restarts a running proxy)
 
 Maintenance
@@ -36,8 +36,7 @@ EOF
 
 tiers() {
   printf '  default  %s\n  opus     %s\n  sonnet   %s\n  haiku    %s\n' \
-    "${CLAUDE_GO_MODEL:-minimax-m3}" "${CLAUDE_GO_OPUS_MODEL:-kimi-k2.7-code}" \
-    "${CLAUDE_GO_SONNET_MODEL:-minimax-m3}" "${CLAUDE_GO_HAIKU_MODEL:-qwen3.8-flash}"
+    "$CLAUDE_GO_MODEL" "$CLAUDE_GO_OPUS_MODEL" "$CLAUDE_GO_SONNET_MODEL" "$CLAUDE_GO_HAIKU_MODEL"
   [[ -n ${CLAUDE_GO_SUBAGENT_MODEL:-} ]] && printf '  subagent %s\n' "$CLAUDE_GO_SUBAGENT_MODEL"
   return 0
 }
@@ -73,7 +72,7 @@ cmd_test() {
   cg_load_env
   cg_proxy_start "$CG_REPO"
   local models=("$@")
-  [[ ${#models[@]} -gt 0 ]] || models=(minimax-m3 kimi-k2.7-code gpt-5.6-luna)
+  [[ ${#models[@]} -gt 0 ]] || models=(minimax-m3 kimi-k3.1-pro gpt-5.6-luna)
   local sid; sid="$(cg_uuid)"; local rc=0 m out t0 t1
   for m in "${models[@]}"; do
     t0=$(date +%s)
@@ -93,26 +92,12 @@ cmd_test() {
 
 cmd_sync_models() {
   cg_load_env
-  local live
-  live="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -sf -m 20 "$OPENCODE_GO_BASE/v1/models")" \
+  # The model list is public, so the key stays out of this request.
+  local live py
+  live="$(curl -sf -m 20 "$OPENCODE_GO_BASE/v1/models")" \
     || { cg_err "could not fetch $OPENCODE_GO_BASE/v1/models"; return 1; }
-  local live_ids all_ids
-  live_ids="$(grep -o '"id" *: *"[^"]*"' <<<"$live" | sed 's/.*"\([^"]*\)"$/\1/' | sort -u)"
-  all_ids="$(awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 {print $1}' "$CG_REPO/config/models.tsv" | sort -u)"
-  local new gone
-  new="$(comm -23 <(echo "$live_ids") <(echo "$all_ids"))"
-  gone="$(comm -13 <(echo "$live_ids") <(echo "$all_ids"))"
-  echo "live Go models: $(grep -c . <<<"$live_ids")   catalog entries: $(grep -c . <<<"$all_ids")"
-  if [[ -n $new ]]; then
-    echo; echo "New on Go, not in config/models.tsv (check the protocol in the Endpoints table at https://opencode.ai/docs/go/):"
-    sed 's/^/  + /' <<<"$new"
-  fi
-  if [[ -n $gone ]]; then
-    echo; echo "In the catalog but not offered by Go any more (set enabled=no or delete):"
-    sed 's/^/  - /' <<<"$gone"
-  fi
-  [[ -z $new && -z $gone ]] && echo "catalog is in sync."
-  return 0
+  py="$(cg_python)" || return 1
+  "$py" "$CG_REPO/scripts/sync-models.py" "$CG_REPO/config/models.tsv" <<<"$live"
 }
 
 cmd_regen() {
@@ -155,10 +140,9 @@ cmd_doctor() {
   [[ ${#OPENCODE_GO_API_KEY} -gt 10 ]] && ok "OPENCODE_GO_API_KEY set" || no "OPENCODE_GO_API_KEY looks empty"
   [[ -f $CG_REPO/config/litellm.yaml ]] && ok "config/litellm.yaml ($(grep -c '^  - model_name:' "$CG_REPO/config/litellm.yaml") models)" || no "config/litellm.yaml missing (claude-go-ctl regen)"
   if [[ $CG_REPO/config/models.tsv -nt $CG_REPO/config/litellm.yaml ]]; then warn "models.tsv is newer than litellm.yaml (claude-go-ctl regen)"; fi
-  local tier name m
-  for tier in CLAUDE_GO_MODEL:minimax-m3 CLAUDE_GO_OPUS_MODEL:kimi-k2.7-code CLAUDE_GO_SONNET_MODEL:minimax-m3 \
-              CLAUDE_GO_HAIKU_MODEL:qwen3.8-flash CLAUDE_GO_SUBAGENT_MODEL:; do
-    name="${tier%%:*}"; m="${!name:-${tier#*:}}"
+  local name m
+  for name in CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL; do
+    m="${!name:-}"
     [[ -z $m ]] && continue
     if cg_model_enabled "$CG_REPO" "$m"; then ok "$name $m"; else no "$name=$m is not an enabled model in config/models.tsv"; fi
   done
@@ -175,10 +159,19 @@ cmd_doctor() {
   done <<<"$missing"
 
   echo "upstream"
-  local code
-  code="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -o /dev/null -w '%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
+  local code live
+  live="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -w '\n%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
+  code="${live##*$'\n'}"
   case "$code" in
-    200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted" ;;
+    200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted"
+      # The catalog is a file in this checkout and Go retires models. A tier on a
+      # retired model passes the catalog check above and fails on first use.
+      for name in CLAUDE_GO_MODEL CLAUDE_GO_OPUS_MODEL CLAUDE_GO_SONNET_MODEL CLAUDE_GO_HAIKU_MODEL CLAUDE_GO_SUBAGENT_MODEL; do
+        m="${!name:-}"; m="${m%%\[*}"
+        case "$m" in ""|opus|sonnet|haiku) continue ;; esac
+        grep -q "\"id\": *\"$m\"" <<<"$live" \
+          || no "$name=$m is no longer offered by Go (run: claude-go-ctl update, or choose another in $CG_ENV_FILE)"
+      done ;;
     401|403) no "$OPENCODE_GO_BASE rejected the key (HTTP $code)" ;;
     000) no "cannot reach $OPENCODE_GO_BASE (network/proxy?)" ;;
     *) warn "$OPENCODE_GO_BASE/v1/models returned HTTP $code" ;;

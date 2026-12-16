@@ -7,6 +7,7 @@ REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${CLAUDE_GO_BIN_DIR:-$HOME/.local/bin}"
 # shellcheck source=lib/common.sh
 . "$REPO/lib/common.sh"
+# shellcheck source=/dev/null  # the user's env file
 # claude-go's Claude Code config dir, as bin/claude-go sees it: the env file may set it.
 CLAUDE_GO_HOME="$( set +eu; [[ -f $CG_ENV_FILE ]] && . "$CG_ENV_FILE" >/dev/null 2>&1
                    printf '%s' "${CLAUDE_GO_CONFIG_DIR:-$HOME/.claude-go}" )"

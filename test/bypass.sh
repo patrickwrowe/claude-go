@@ -5,6 +5,7 @@
 #
 # Usage: test/bypass.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 # Claude Code also refuses bypass mode for root; IS_SANDBOX stops that from
 # masking the check when the test runs as root (e.g. in a container).

@@ -88,6 +88,7 @@ if [[ -z $CLAUDE_BIN ]]; then
   exit $fail
 fi
 unit_fail=$fail
+# shellcheck source=claude_harness.sh
 . "$here/test/claude_harness.sh"
 fail=$unit_fail
 

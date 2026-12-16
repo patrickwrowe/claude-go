@@ -6,6 +6,7 @@
 #
 # Usage: test/skill.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 # Did the first request of the last turn carry this text?
@@ -13,12 +14,21 @@ first_request_has() { python3 -c '
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 sys.exit(0 if rows and sys.argv[2] in json.dumps(rows[0], ensure_ascii=False) else 1)' "$log" "$1"; }
-rules="# claude-go operating rules"
+skill="$here/claude/plugins/claude-go/skills/claude-go/SKILL.md"
 listed="- claude-go:claude-go"
+# The title, every section heading and the last line of SKILL.md: text cut off
+# anywhere before its end loses one of them.
+whole_skill_reached() {
+  local line
+  while IFS= read -r line; do
+    first_request_has "$line" || { echo "    not in the first request: $line"; return 1; }
+  done < <(grep '^#' "$skill"; awk 'NF { last = $0 } END { print last }' "$skill")
+}
+rules="$(grep -m1 '^# ' "$skill")"
 
 echo "== the claude-go skill is injected at session start ($("$CLAUDE_BIN" --version 2>/dev/null))"
 turn
-check "full skill text reaches the model in the first request" first_request_has "$rules"
+check "full skill text reaches the model in the first request" whole_skill_reached
 check "the skill is listed so the model can reload it" first_request_has "$listed"
 
 REPO_SETUP='mkdir -p .claude && echo "{\"disableAllHooks\": true}" >.claude/settings.json' turn

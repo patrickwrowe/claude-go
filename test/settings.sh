@@ -12,6 +12,7 @@
 #
 # Usage: test/settings.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 # The model asks to read the environment: auto mode sends that to its classifier.

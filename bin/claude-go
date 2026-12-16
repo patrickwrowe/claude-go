@@ -4,7 +4,7 @@
 # Every argument after the leading claude-go flags (--once, --no-once) is passed
 # straight to `claude`, so anything that works there works here:
 #   claude-go                          # interactive, default model
-#   claude-go --model kimi-k2.7-code   # pick any model from `claude-go-ctl models`
+#   claude-go --model kimi-k3.1-pro    # pick any model from `claude-go-ctl models`
 #   claude-go -p "explain this repo"   # headless
 #   claude-go --resume
 #   claude-go --once                   # stop the proxy on exit (for one-shot -p workflows)
@@ -96,7 +96,7 @@ unset ANTHROPIC_API_KEY CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CO
 unset OPENCODE_GO_API_KEY LITELLM_MASTER_KEY CLAUDE_GO_ANTHROPIC_BASE CLAUDE_GO_OPENAI_BASE
 
 # --- model tiers (Claude Code's opus/sonnet/haiku aliases map onto Go models) ---
-export ANTHROPIC_MODEL="${CLAUDE_GO_MODEL:-minimax-m3}"                 # --model overrides this
+export ANTHROPIC_MODEL="$CLAUDE_GO_MODEL"                 # --model overrides this
 # The model this session starts on (a --model argument wins), for attribution.
 CG_SESSION_MODEL="$ANTHROPIC_MODEL"; prev=""
 for a in "$@"; do
@@ -105,9 +105,9 @@ for a in "$@"; do
   [[ $a == --model=* ]] && CG_SESSION_MODEL="${a#--model=}"
   prev="$a"
 done
-export ANTHROPIC_DEFAULT_OPUS_MODEL="${CLAUDE_GO_OPUS_MODEL:-kimi-k2.7-code}"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="${CLAUDE_GO_SONNET_MODEL:-minimax-m3}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="${CLAUDE_GO_HAIKU_MODEL:-qwen3.8-flash}"  # background tasks, titles, Explore
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_GO_OPUS_MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_GO_SONNET_MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_GO_HAIKU_MODEL"  # background tasks, titles, Explore
 if [[ -n ${CLAUDE_GO_SUBAGENT_MODEL:-} ]]; then export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_GO_SUBAGENT_MODEL"; fi
 if [[ -n ${CLAUDE_GO_COMPACT_WINDOW:-} ]]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_GO_COMPACT_WINDOW"; fi
 # A typo or a disabled model would only fail when that tier is first used,

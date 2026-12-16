@@ -5,6 +5,7 @@
 #
 # Usage: test/attribution.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 # Did the first request of the last turn carry this text?
@@ -20,7 +21,7 @@ check "commits are signed by claude-go and the default model" first_request_has 
 check "PRs say claude-go and the default model" first_request_has "Generated with claude-go $version: Claude Code on OpenCode Go, session started on minimax-m3"
 check "nothing claims an Anthropic co-author" eval '! first_request_has "Co-Authored-By: Claude"'
 
-turn --model glm-5.2
-check "--model is reflected" first_request_has "session started on glm-5.2"
+turn --model glm-5.3
+check "--model is reflected" first_request_has "session started on glm-5.3"
 
 finish attribution

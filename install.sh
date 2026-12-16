@@ -140,6 +140,6 @@ cat <<EOF
 Done. Next:
   claude-go-ctl test            # live round-trip, one model per protocol (a few tokens)
   claude-go                     # Claude Code on Go models (default: minimax-m3)
-  claude-go --model kimi-k2.7-code
+  claude-go --model kimi-k3.1-pro
   claude-go-ctl models          # everything available + tier mapping
 EOF

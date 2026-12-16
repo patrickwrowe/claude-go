@@ -7,6 +7,7 @@
 #
 # Usage: test/instructions.sh
 set -uo pipefail
+# shellcheck source=claude_harness.sh
 . "$(dirname "${BASH_SOURCE[0]}")/claude_harness.sh"
 
 # Index of the first request of the last turn that carried this text, or "none".
