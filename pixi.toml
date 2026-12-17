@@ -1,10 +1,9 @@
 # The tools claude-go's own checks run with, solved into pixi.lock. claude-go itself needs none
-# of this: install.sh sets it up from bash, curl, git and uv.
+# of this: install.sh sets it up from bash, curl, git and python3.
 #
 #   pixi run lint           shellcheck over every script, actionlint over the workflows
 #   pixi run test           the tests that need only bash, curl, git and python3
-#   pixi run test-claude    the tests that drive a real Claude Code against a fake proxy
-#   pixi run test-offline   the installed LiteLLM against a mock Go, with Claude Code driving it
+#   pixi run test-claude    the tests that drive a real Claude Code against a mock OpenCode Go
 #
 # The environment holds no bash and no coreutils on purpose. The scripts under test must run with
 # the machine's own, which on macOS are bash 3.2 and the BSD tools. Python is the exception: the
@@ -25,4 +24,3 @@ actionlint = "1.7.*"
 lint = "bash scripts/lint.sh"
 test = "bash test/all.sh hermetic"
 test-claude = "bash test/all.sh claude"
-test-offline = "bash test/all.sh offline"
