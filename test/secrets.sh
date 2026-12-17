@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keys must not appear in process arguments (any local user can read those
-# with ps), and install.sh must store any key exactly. Needs bash, curl and
-# python3; no LiteLLM, uv, key or network (fakes stand in for all of them).
+# with ps), and install.sh and the apiKeyHelper must pass any key on exactly. Needs bash, curl and
+# python3; no key or network (fakes stand in for Go and Claude Code).
 #
 # Usage: test/secrets.sh
 set -uo pipefail
@@ -17,14 +17,14 @@ pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=1; }
 check() { local name="$1"; shift; if "$@"; then pass "$name"; else bad "$name"; fi; }
 
-go_key="sk-go-ARGV-CANARY-$$"; master="sk-master-ARGV-CANARY-$$"
-mkdir -p "$work/config/claude-go"
-printf 'OPENCODE_GO_API_KEY=%s\nLITELLM_MASTER_KEY=%s\nOPENCODE_GO_BASE=http://127.0.0.1:%s\nCLAUDE_GO_PORT=%s\n' \
-  "$go_key" "$master" "$PORT" "$PORT" >"$work/config/claude-go/env"
+go_key="sk-go-ARGV-CANARY-$$"
+mkdir -p "$work/config/claude-go" "$work/fakebin" "$work/home"
+printf 'OPENCODE_GO_API_KEY=%s\nOPENCODE_GO_BASE=http://127.0.0.1:%s\n' "$go_key" "$PORT" >"$work/config/claude-go/env"
 chmod 600 "$work/config/claude-go/env"
+printf '#!/bin/sh\nsleep 1\n' >"$work/fakebin/claude"; chmod +x "$work/fakebin/claude"
 
-# One slow server plays both the proxy and the upstream, so each request is
-# in flight long enough for ps to catch its arguments.
+# One slow server plays Go, so each request is in flight long enough for ps to
+# catch its arguments.
 python3 - "$PORT" >/dev/null 2>&1 <<'PY' & pids+=($!)
 import http.server, sys, time
 class H(http.server.BaseHTTPRequestHandler):
@@ -41,28 +41,32 @@ for _ in $(seq 1 50); do curl -sf -o /dev/null "http://127.0.0.1:$PORT/health/x"
 # watch <command...>: run it while sampling every process's arguments.
 watch() {
   : >"$work/ps.log"
-  env XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" "$@" >/dev/null 2>&1 & local c=$!
+  env HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" CLAUDE_GO_CLAUDE_BIN="$work/fakebin/claude" \
+    "$@" >/dev/null 2>&1 & local c=$!
   while kill -0 "$c" 2>/dev/null; do ps -eo args >>"$work/ps.log" 2>/dev/null; sleep 0.05; done
   wait "$c" 2>/dev/null
 }
-not_in_ps() { ! grep -q -e "$go_key" -e "$master" "$work/ps.log"; }
+not_in_ps() { ! grep -qF -e "$go_key" "$work/ps.log"; }
 seen_curl() { grep -q "curl .*127.0.0.1:$PORT" "$work/ps.log"; }
 
 echo "== keys stay out of process arguments"
-for cmd in status sync-models "test minimax-m3"; do
+for cmd in doctor "test glm-5.3"; do
   # shellcheck disable=SC2086
   watch "$here/bin/claude-go-ctl" $cmd
   check "claude-go-ctl $cmd (curl was caught in flight: $(seen_curl && echo yes || echo no))" not_in_ps
 done
+watch "$here/bin/claude-go" -p hi
+check "claude-go, and the claude it starts (curl was caught in flight: $(seen_curl && echo yes || echo no))" \
+  eval 'not_in_ps && grep -q "fakebin/claude --settings" "$work/ps.log"'
 
 echo "== install.sh stores the key exactly"
-mkdir -p "$work/fakebin" "$work/home"
-printf '#!/bin/sh\nexit 0\n' >"$work/fakebin/uv"; chmod +x "$work/fakebin/uv"
 key="a'b&c|d\\e\$f g;h\`x\`"
-env -i HOME="$work/home" PATH="$work/fakebin:/usr/bin:/bin" CLAUDE_GO_BIN_DIR="$work/home/bin" \
+env -i HOME="$work/home" PATH="$work/fakebin:$(dirname "$(command -v python3)"):/usr/bin:/bin" CLAUDE_GO_BIN_DIR="$work/home/bin" \
   OPENCODE_GO_API_KEY="$key" bash "$here/install.sh" --yes >/dev/null 2>&1
 got="$(set -a; . "$work/home/.config/claude-go/env"; printf '%s' "$OPENCODE_GO_API_KEY")"
 check "a key with ' & | \\ \$ space ; \` round-trips through the env file" eval '[[ $got == "$key" ]]'
+got="$(env -u OPENCODE_GO_API_KEY "$here/lib/go-key.sh" "$work/home/.config/claude-go/env")"
+check "...and comes out of lib/go-key.sh, Claude Code's apiKeyHelper, unchanged" eval '[[ $got == "$key" ]]'
 
 echo
 if [[ $fail == 0 ]]; then echo "all secrets checks passed"; else echo "SOME SECRETS CHECKS FAILED"; fi

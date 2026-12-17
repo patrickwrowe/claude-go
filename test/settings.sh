@@ -8,7 +8,7 @@
 #     model under claude-go) never receives a request;
 #   - user settings and a repository's .claude/settings.json cannot turn it
 #     back on (bin/claude-go refuses --permission-mode auto before Claude Code
-#     starts; test/lifecycle.sh checks that);
+#     starts; test/launcher.sh checks that);
 #   - a repository's .claude/settings.json cannot switch off the user's hooks.
 #
 # Usage: test/settings.sh

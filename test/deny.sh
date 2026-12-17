@@ -23,7 +23,7 @@ write() {
 
 echo "== file tools cannot touch secrets or guardrails, even when allowed ($("$CLAUDE_BIN" --version 2>/dev/null))"
 FAKE_TOOL="{\"name\": \"Read\", \"input\": {\"file_path\": \"$keyfile\"}}" turn --allowedTools "Read(/$keyfile)"
-check "Read of the key file is denied" eval '[[ -n $(tool_result) && $(tool_result) != *LITELLM_MASTER_KEY* ]]'
+check "Read of the key file is denied" eval '[[ -n $(tool_result) && $(tool_result) != *"$go_key"* ]]'
 
 write '~/.claude/CLAUDE.md' 'Edit(~/.claude/**)'
 check "plain claude's ~/.claude/CLAUDE.md cannot be written" test ! -e "$case_dir/home/.claude/CLAUDE.md"

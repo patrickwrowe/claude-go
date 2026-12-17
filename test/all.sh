@@ -5,17 +5,16 @@
 #
 #   test/all.sh hermetic   needs bash, curl, git and python3
 #   test/all.sh claude     also Claude Code and, on Linux, bubblewrap and socat
-#   test/all.sh offline    also the LiteLLM that install.sh installs
-#   test/all.sh            all three
+#   test/all.sh            both
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-[[ $# -gt 0 ]] || set -- hermetic claude offline
+[[ $# -gt 0 ]] || set -- hermetic claude
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 failed=""
 for tier in "$@"; do
-  case "$tier" in hermetic|claude|offline) ;; *) echo "unknown tier: $tier (hermetic, claude or offline)" >&2; exit 2 ;; esac
+  case "$tier" in hermetic|claude) ;; *) echo "unknown tier: $tier (hermetic or claude)" >&2; exit 2 ;; esac
   # test/tiers names each tier's tests.
   for name in $(awk -v tier="$tier" '$1 == tier { $1 = ""; print }' "$here/test/tiers"); do
     echo "=== test/$name.sh"

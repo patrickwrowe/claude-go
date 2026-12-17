@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the tests that run a real Claude Code (test/claude_harness.sh and
-# test/offline.sh). Sets $work to a new, empty directory that Claude Code
-# treats like any other, and provides timeout(1) where the system has none.
+# Sourced by test/claude_harness.sh, for the tests that run a real Claude Code.
+# Sets $work to a new, empty directory that Claude Code treats like any other,
+# and provides timeout(1) where the system has none.
 
 work="$(mktemp -d)" || exit 1
 # Claude Code keeps its own temporary files under /tmp/claude-<uid> (and sets

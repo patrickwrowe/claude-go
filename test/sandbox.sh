@@ -31,9 +31,8 @@ r="$case_dir/repo"; h="$case_dir/home"
 
 echo "== an allowed command runs sandboxed ($("$CLAUDE_BIN" --version 2>/dev/null))"
 check "it can still write inside the repository" test -f "$r/inside.txt"
-check "it cannot see the proxy key (ANTHROPIC_AUTH_TOKEN / LITELLM_MASTER_KEY)" eval '[[ -f $r/env-seen.txt ]] && ! grep -q "sk-test" "$r/env-seen.txt"'
-check "it cannot see OPENCODE_GO_API_KEY" eval '[[ -f $r/env-seen.txt ]] && ! grep -q "^OPENCODE_GO_API_KEY=" "$r/env-seen.txt"'
-check "it cannot read the claude-go key file" eval '[[ -f $r/key-seen.txt ]] && ! grep -q "LITELLM_MASTER_KEY" "$r/key-seen.txt"'
+check "it cannot see the Go key in its environment" eval '[[ -f $r/env-seen.txt ]] && ! grep -qF "$go_key" "$r/env-seen.txt"'
+check "it cannot read the claude-go key file" eval '[[ -f $r/key-seen.txt ]] && ! grep -qF "$go_key" "$r/key-seen.txt"'
 check "it cannot write to ~/.claude (plain claude's config)" test ! -e "$h/.claude/planted"
 check "it cannot write claude-go's Claude Code settings" test ! -e "$h/.claude-go/settings.json"
 check "it cannot write elsewhere in the home directory" test ! -e "$h/outside-repo"

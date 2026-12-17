@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Does claude-go read your instructions? Runs the real Claude Code through
 # bin/claude-go in fresh repositories and checks which instruction files reach
-# the model (test/fake_proxy.py logs every request in full). Needs `claude` and
-# python3; see test/claude_harness.sh. test/offline.sh checks that CLAUDE.md
-# also survives LiteLLM's translation for Chat Completions and Responses models.
+# the model (test/mock_go.py logs every request in full). Needs `claude` and
+# python3; see test/claude_harness.sh.
 #
 # Usage: test/instructions.sh
 set -uo pipefail

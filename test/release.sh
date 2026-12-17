@@ -3,8 +3,9 @@
 # manifests repeat it, and CHANGELOG.md's newest release is that version, so
 # .github/workflows/release.yml tags a commit only when its notes exist. The
 # default tiers and upstream are stated in lib/common.sh: config/env.example
-# and the README repeat them for people, and each default tier is an enabled
-# model of the catalog. Needs bash only.
+# and the README repeat them for people, and each default tier, like each
+# model the examples name, is enabled in the table of Go's model list
+# (test/fixtures/go-models.json). Needs bash and python3.
 #
 # Usage: test/release.sh
 set -uo pipefail
@@ -27,7 +28,7 @@ newest="$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$here/CHANGELOG.md" | head -
 check "CHANGELOG.md's newest release is $version (found: ${newest:-none})" test "$newest" = "$version"
 
 echo "== defaults"
-printf 'OPENCODE_GO_API_KEY=k\nLITELLM_MASTER_KEY=k\n' >"$work/env"; chmod 600 "$work/env"
+printf 'OPENCODE_GO_API_KEY=k\n' >"$work/env"; chmod 600 "$work/env"
 # A clean environment, so the caller's own CLAUDE_GO_* settings are not read as the defaults.
 defaults="$(env -i PATH="$PATH" HOME="$work" CLAUDE_GO_ENV_FILE="$work/env" bash -c '
   . "$1/lib/common.sh"; cg_load_env || exit 1
@@ -37,11 +38,14 @@ defaults="$(env -i PATH="$PATH" HOME="$work" CLAUDE_GO_ENV_FILE="$work/env" bash
 check "lib/common.sh states five defaults" eval '[[ $(grep -c "=." <<<"$defaults") == 5 ]]'
 # shellcheck source=../lib/common.sh
 . "$here/lib/common.sh"
+python3 "$here/scripts/models-table.py" <"$here/test/fixtures/go-models.json" >"$work/models.tsv"
+CG_MODELS_FILE="$work/models.tsv"
+enabled() { [[ -z $(cg_model_reason "$1") ]]; }
 while IFS='=' read -r name value; do
   check "config/env.example shows $name=$value" awk -v want="# $name=$value" \
     '$0 == want || index($0, want " ") == 1 { found = 1 } END { exit !found }' "$here/config/env.example"
   check "README.md shows $name as $value" grep -qF "| \`$name\` | \`$value\` |" "$here/README.md"
-  [[ $name == OPENCODE_GO_BASE ]] || check "$value is an enabled model of the catalog" cg_model_enabled "$here" "$value"
+  [[ $name == OPENCODE_GO_BASE ]] || check "$value is enabled in Go's model list" enabled "$value"
 done <<<"$defaults"
 
 echo "== models named in examples"
@@ -51,7 +55,7 @@ examples="$(cd "$here" && grep -ohE '(claude-go --model|claude-go-ctl test)( [a-
   | sed -E 's/^(claude-go --model|claude-go-ctl test) //' | tr ' ' '\n' | sort -u)"
 check "the examples name at least one model" test -n "$examples"
 for model in $examples; do
-  check "$model is an enabled model of the catalog" cg_model_enabled "$here" "$model"
+  check "$model is enabled in Go's model list" enabled "$model"
 done
 
 echo "== every test runs in a tier"

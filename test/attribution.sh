@@ -17,13 +17,13 @@ version="$(cat "$here/VERSION")"
 
 echo "== attribution names claude-go and the Go model ($("$CLAUDE_BIN" --version 2>/dev/null))"
 turn
-check "commits are signed by claude-go and the default model" first_request_has "Generated-by: claude-go $version (Claude Code on OpenCode Go; session started on minimax-m3)"
-check "PRs say claude-go and the default model" first_request_has "Generated with claude-go $version: Claude Code on OpenCode Go, session started on minimax-m3"
+check "commits are signed by claude-go and the default model" first_request_has "Generated-by: claude-go $version (Claude Code on OpenCode Go; session started on glm-5.3)"
+check "PRs say claude-go and the default model" first_request_has "Generated with claude-go $version: Claude Code on OpenCode Go, session started on glm-5.3"
 check "nothing claims an Anthropic co-author" eval '! first_request_has "Co-Authored-By: Claude"'
 # A session can start on a Claude model that Go serves, such as claude-haiku-5-5.
 check "nothing says the model is not a Claude model" eval '! first_request_has "not a Claude model"'
 
-turn --model glm-5.3
-check "--model is reflected" first_request_has "session started on glm-5.3"
+turn --model kimi-k3.1-pro
+check "--model is reflected" first_request_has "session started on kimi-k3.1-pro"
 
 finish attribution
