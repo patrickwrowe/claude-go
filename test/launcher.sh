@@ -333,6 +333,15 @@ out="$(doctor CLAUDE_GO_HAIKU_MODEL=nope CLAUDE_GO_MODEL=beam-contributor)"; rc=
 check "doctor: a tier Go does not list, and a disabled one" \
   eval '[[ $rc == 1 ]] && grep -q "FAIL.*CLAUDE_GO_HAIKU_MODEL=nope is not a model OpenCode Go lists" <<<"$out" \
         && grep -q "FAIL.*CLAUDE_GO_MODEL=beam-contributor is listed by OpenCode Go but disabled in claude-go: TRAINS ON YOUR DATA" <<<"$out"'
+printf 'OPENCODE_GO_API_KEY=\n' >"$work/empty-key.env"; chmod 600 "$work/empty-key.env"
+for key_file in empty-key.env keyless-launch.env; do
+  out="$(doctor CLAUDE_GO_ENV_FILE="$work/$key_file")"; rc=$?
+  check "doctor: an empty or missing key ($key_file) is a failed check, and the summary still prints" \
+    eval '[[ $rc == 1 ]] && grep -q "FAIL.*OPENCODE_GO_API_KEY looks empty" <<<"$out" && grep -q "^doctor: problems found" <<<"$out"'
+done
+out="$(doctor OPENCODE_GO_BASE=http://127.0.0.1:9/zen/go)"; rc=$?
+check "doctor: the old base URL is a failed check naming the fix, and the summary still prints" \
+  eval '[[ $rc == 1 ]] && grep -q "FAIL.*OPENCODE_GO_BASE=http://127.0.0.1:9/zen/go is Go.s old base URL" <<<"$out" && grep -q "^doctor: problems found" <<<"$out"'
 touch "$state/proxy.pid" "$state/litellm-installed-by-claude-go"
 out="$(doctor)"; rc=$?
 check "doctor: one warning for the files of the LiteLLM era, naming them and how to remove LiteLLM" \

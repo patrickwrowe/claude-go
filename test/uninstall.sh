@@ -63,6 +63,17 @@ fresh_home; rm "$H/.local/bin/claude-go"; echo "someone else's" >"$H/.local/bin/
 in_home bash "$here/uninstall.sh" >/dev/null 2>&1
 check "a claude-go in the bin dir that is not a link is left alone" grep -q "someone else's" "$H/.local/bin/claude-go"
 
+# The files 0.1.0's LiteLLM proxy left: the warning doctor gives, before anything is removed.
+for purge in "" --purge; do
+  fresh_home
+  touch "$H/.local/state/claude-go/proxy.pid" "$H/.local/state/claude-go/proxy.log" "$H/.local/state/claude-go/litellm-installed-by-claude-go"
+  in_home bash "$here/uninstall.sh" $purge >"$work/out" 2>&1; rc=$?
+  check "uninstall ${purge:-without --purge} warns about the LiteLLM proxy's files, naming them, before removing anything, and still uninstalls" \
+    eval '[[ $rc == 0 && ! -e $H/.local/bin/claude-go ]] && grep -q "no longer uses LiteLLM" "$work/out" \
+          && grep -qF "$H/.local/state/claude-go/proxy.pid $H/.local/state/claude-go/proxy.log $H/.local/state/claude-go/litellm-installed-by-claude-go" "$work/out" \
+          && [[ $(grep -n "no longer uses LiteLLM" "$work/out" | cut -d: -f1) == 1 ]]'
+done
+
 echo "== uninstall --purge"
 fresh_home
 in_home bash "$here/uninstall.sh" --purge >"$work/out" 2>&1; rc=$?

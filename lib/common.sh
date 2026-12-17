@@ -149,6 +149,16 @@ cg_curl_auth() {
   curl -H @- "$@" <<<"Authorization: Bearer $key"
 }
 
+# The warning about files that the LiteLLM proxy of claude-go 0.1.0 left in the
+# state directory, or nothing when there are none.
+cg_litellm_leftovers_warning() {
+  local leftovers="" f
+  for f in proxy.pid proxy.log litellm-installed-by-claude-go; do
+    if [[ -e $CG_STATE_HOME/$f ]]; then leftovers+=" $CG_STATE_HOME/$f"; fi
+  done
+  [[ -z $leftovers ]] || echo "claude-go no longer uses LiteLLM. Delete$leftovers, stop any LiteLLM proxy still running, and remove LiteLLM with: uv tool uninstall litellm"
+}
+
 # ---------- plain claude's ~/.claude ----------
 # claude-go sessions use their own Claude Code config dir ($1), so plain
 # claude's ~/.claude is invisible to them unless install.sh linked it in.

@@ -289,7 +289,8 @@ points at the two places that repeat it, and checks that each default is enabled
 0.1.0 ran a local LiteLLM proxy. Stop it with the old version's `claude-go-ctl stop` before
 you pull. 0.1.0's `claude-go-ctl update` expects the LiteLLM files that the pull deletes, so
 update with `git pull --ff-only` in your clone, then run `claude-go-ctl doctor`. Doctor warns
-about the files the proxy left in `~/.local/state/claude-go` until you delete them, and
+about the files the proxy left in `~/.local/state/claude-go` until you delete them, as
+`uninstall.sh` does before it removes anything, and
 `uv tool uninstall litellm` removes the old LiteLLM. claude-go ignores the
 `LITELLM_MASTER_KEY` and `CLAUDE_GO_PORT` lines of an old env file; delete them.
 

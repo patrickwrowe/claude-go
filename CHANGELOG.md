@@ -58,7 +58,8 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
   line that names a key.
 - `claude-go-ctl update` runs `git pull --ff-only`, then the pulled `claude-go-ctl doctor`.
 - `claude-go-ctl doctor` checks `python3`, sends the key to Go's model list to check it,
-  refreshes the model table and checks every tier against it.
+  refreshes the model table and checks every tier against it. An empty key and the old base
+  URL are failed checks, and doctor still prints its summary.
 - `install.sh` needs `python3` and Claude Code, and stops without them. It no longer installs
   uv or LiteLLM. It ends by saying when doctor found problems, instead of "Done", and when its
   bin directory is not on PATH it gives the `export PATH=...` line as the first step.
@@ -80,7 +81,8 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
   `|`, `&` or `'`, which would break the settings it passes to Claude Code.
 - `claude-go-ctl doctor` fails on Linux when bubblewrap cannot build a sandbox (Ubuntu 23.10 and
   later restrict it through AppArmor), so that Claude Code would run Bash unsandboxed. It names
-  both remedies. It warns about files left by 0.1.0's LiteLLM proxy.
+  both remedies. It warns about files left by 0.1.0's LiteLLM proxy, and `uninstall.sh` gives
+  the same warning before it removes anything.
 - `uninstall.sh --help`, and an error for an unknown argument.
 - `pixi.toml` and `pixi.lock` for the tools the checks use, `test/all.sh` to run the tests by
   tier (`hermetic` and `claude`), and `test/release.sh`, which holds the version, the default

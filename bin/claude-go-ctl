@@ -142,8 +142,12 @@ cmd_doctor() {
     ok "$CG_ENV_FILE"
     [[ "$(ls -l "$CG_ENV_FILE" | cut -c5-10)" == "------" ]] && ok "permissions 600" || no "env file readable by others (chmod 600)"
   else no "$CG_ENV_FILE missing (run install.sh)"; echo; return 1; fi
-  cg_load_env
-  [[ ${#OPENCODE_GO_API_KEY} -gt 10 ]] && ok "OPENCODE_GO_API_KEY set" || no "OPENCODE_GO_API_KEY looks empty"
+  cg_load_settings
+  local key="${OPENCODE_GO_API_KEY:-}" key_set=0
+  if [[ ${#key} -gt 10 ]]; then key_set=1; ok "OPENCODE_GO_API_KEY set"; else no "OPENCODE_GO_API_KEY looks empty in $CG_ENV_FILE"; fi
+  if [[ $OPENCODE_GO_BASE == */zen/go ]]; then
+    no "OPENCODE_GO_BASE=$OPENCODE_GO_BASE is Go's old base URL; delete that line from $CG_ENV_FILE (the default is https://opencode.ai/inference/go)"
+  fi
   local cfg="${CLAUDE_GO_CONFIG_DIR:-$HOME/.claude-go}"
   [[ -d $cfg ]] && ok "Claude Code config dir $cfg" || warn "$cfg does not exist yet (created on first run)"
   local item missing
@@ -155,23 +159,21 @@ cmd_doctor() {
   while read -r item; do
     [[ -n $item ]] && warn "\"$item\" in ~/.claude/settings.json does not apply to claude-go; copy what you need to $cfg/settings.json"
   done <<<"$missing"
-  # Files that the LiteLLM proxy of claude-go 0.1.0 left in the state directory.
-  local leftovers="" f
-  for f in proxy.pid proxy.log litellm-installed-by-claude-go; do
-    [[ -e $CG_STATE_HOME/$f ]] && leftovers+=" $CG_STATE_HOME/$f"
-  done
-  [[ -z $leftovers ]] || warn "claude-go no longer uses LiteLLM. Delete$leftovers, stop any LiteLLM proxy still running, and remove LiteLLM with: uv tool uninstall litellm"
+  local leftovers; leftovers="$(cg_litellm_leftovers_warning)"
+  [[ -z $leftovers ]] || warn "$leftovers"
 
   echo "upstream"
   # Go answers 200 to a request with no key, so the key is sent: a wrong one gets 401.
   local code
-  code="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -o /dev/null -w '%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
-  case "$code" in
-    200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted" ;;
-    401|403) no "$OPENCODE_GO_BASE rejected the key (HTTP $code)" ;;
-    000) no "cannot reach $OPENCODE_GO_BASE (network/proxy?)" ;;
-    *) warn "$OPENCODE_GO_BASE/v1/models returned HTTP $code" ;;
-  esac
+  if [[ $key_set == 1 ]]; then
+    code="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -o /dev/null -w '%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
+    case "$code" in
+      200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted" ;;
+      401|403) no "$OPENCODE_GO_BASE rejected the key (HTTP $code)" ;;
+      000) no "cannot reach $OPENCODE_GO_BASE (network/proxy?)" ;;
+      *) warn "$OPENCODE_GO_BASE/v1/models returned HTTP $code" ;;
+    esac
+  else no "the key is not checked against $OPENCODE_GO_BASE: there is none"; fi
 
   echo "models"
   if cg_models_refresh "$CG_REPO" 2>/dev/null; then

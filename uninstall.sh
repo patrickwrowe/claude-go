@@ -22,6 +22,9 @@ BIN_DIR="${CLAUDE_GO_BIN_DIR:-$HOME/.local/bin}"
 CLAUDE_GO_HOME="$( set +eu; [[ -f $CG_ENV_FILE ]] && . "$CG_ENV_FILE" >/dev/null 2>&1
                    printf '%s' "${CLAUDE_GO_CONFIG_DIR:-$HOME/.claude-go}" )"
 
+leftovers="$(cg_litellm_leftovers_warning)"
+[[ -z $leftovers ]] || echo "warning: $leftovers" >&2
+
 removed=0
 for c in claude-go claude-go-ctl; do
   if [[ -L $BIN_DIR/$c ]]; then rm "$BIN_DIR/$c"; echo "removed $BIN_DIR/$c"; removed=1; fi

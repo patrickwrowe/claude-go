@@ -1,6 +1,6 @@
 # Tag a new version when a person asks for it: a ci run on main started by hand
 # (gh workflow run ci.yml --ref main) that passes tags that commit, with its CHANGELOG.md section
-# as the release notes. Runs started by a push, a pull request or the schedule never release.
+# as the release notes. Runs started by a push or a pull request never release.
 # The version is the VERSION file; test/release.sh holds it equal to the changelog's newest
 # release, so a run on a commit that does not bump it tags nothing.
 name: release
