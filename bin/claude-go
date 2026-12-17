@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# claude-go: Claude Code, running on OpenCode Go models via a local LiteLLM proxy.
+# claude-go: Claude Code, running on OpenCode Go models.
 #
-# Every argument after the leading claude-go flags (--once, --no-once) is passed
-# straight to `claude`, so anything that works there works here:
+# Every argument is passed straight to `claude`, so anything that works there
+# works here:
 #   claude-go                          # interactive, default model
 #   claude-go --model kimi-k3.1-pro    # pick any model from `claude-go-ctl models`
 #   claude-go -p "explain this repo"   # headless
 #   claude-go --resume
-#   claude-go --once                   # stop the proxy on exit (for one-shot -p workflows)
 #
-# By default the proxy is left running so subsequent `claude-go` calls reuse it
-# ("starts on demand"). With --once, or CLAUDE_GO_STOP_ON_EXIT=1, the proxy is
-# stopped when `claude` returns -- handy for CI and one-shot -p runs. A proxy
-# that was already running (and may be serving other sessions) is left alone.
+# Claude Code talks to Go's Anthropic Messages endpoint directly. The Go key
+# reaches it through the apiKeyHelper setting (lib/go-key.sh), never through
+# its environment.
 #
 # Plain `claude` is untouched and keeps using your Anthropic subscription.
 set -euo pipefail
@@ -26,18 +24,6 @@ done
 CG_REPO="$(cd -P "$(dirname "$cg_self")/.." && pwd)"
 # shellcheck source=../lib/common.sh
 . "$CG_REPO/lib/common.sh"
-
-# Our own flags must come first; everything from the first other argument on is
-# claude's, so e.g. `claude-go -p --once` still sends "--once" as the prompt.
-stop_on_exit="${CLAUDE_GO_STOP_ON_EXIT:-0}"
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --once)    stop_on_exit=1 ;;
-    --no-once) stop_on_exit=0 ;;
-    *)         break ;;
-  esac
-  shift
-done
 
 # claude-go's guardrails reach Claude Code as one --settings flag (see below).
 # Claude Code keeps only the last --settings it is given, so a second one would
@@ -95,42 +81,50 @@ for a in "$@"; do
 done
 # A typo or a disabled model would only fail when that tier is first used,
 # for haiku quietly in background work (titles, summaries, Explore agent), and
-# Go's error for a --model one does not say that the catalog disables it.
-# Checked before the proxy starts, which can take seconds.
-tier_ok=1
+# Go's error for a --model one does not say why. Each is checked against the
+# model table; a miss refreshes the table once, since Go adds models.
+checks=""
 for v in $CG_TIER_VARS; do
-  if [[ -n ${!v:-} ]] && ! cg_model_enabled "$CG_REPO" "${!v}"; then
-    cg_err "${!v} ($v, from ${CG_ENV_FILE}) is not an enabled model in config/models.tsv; see: claude-go-ctl models"
-    tier_ok=0
-  fi
+  if [[ -n ${!v:-} ]]; then checks+="$v ${!v}"$'\n'; fi
 done
-if [[ $CG_SESSION_MODEL != "$CLAUDE_GO_MODEL" ]] && ! cg_tier_alias "${CG_SESSION_MODEL%%\[*}" \
-   && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
+if [[ $CG_SESSION_MODEL != "$CLAUDE_GO_MODEL" ]] && ! cg_tier_alias "${CG_SESSION_MODEL%%\[*}"; then
   case "${CG_SESSION_MODEL%%\[*}" in
-    best|fable) cg_err "$CG_SESSION_MODEL (--model) names a Claude model that claude-go's tiers do not map; use opus, sonnet, haiku, opusplan, default or a model from: claude-go-ctl models" ;;
-    *) cg_err "$CG_SESSION_MODEL (--model) is not an enabled model in config/models.tsv; see: claude-go-ctl models" ;;
+    best|fable)
+      cg_err "$CG_SESSION_MODEL (--model) names a Claude model that claude-go's tiers do not map; use opus, sonnet, haiku, opusplan, default or a model from: claude-go-ctl models"
+      exit 1 ;;
   esac
-  tier_ok=0
+  checks+="--model $CG_SESSION_MODEL"$'\n'
 fi
-[[ $tier_ok == 1 ]] || exit 1
-
-if [[ $stop_on_exit == 1 ]]; then
-  # Set before starting so Ctrl-C during startup doesn't leave the proxy behind.
-  # The EXIT trap also runs when we're killed by SIGINT/SIGTERM.
-  trap '[[ ${CG_PROXY_STARTED:-0} == 1 ]] && cg_proxy_stop >/dev/null 2>&1; true' EXIT
+# Prints one line per model that cannot be used, saying why.
+unusable_models() {
+  local where model reason
+  while read -r where model; do
+    [[ -n $where ]] || continue
+    reason="$(cg_model_reason "$model")"
+    if [[ -n $reason ]]; then printf '%s (%s) %s\n' "$model" "$where" "$reason"; fi
+  done <<<"$checks"
+}
+if [[ ! -f $CG_MODELS_FILE || -n $(unusable_models) ]]; then cg_models_refresh "$CG_REPO" || true; fi
+if [[ ! -f $CG_MODELS_FILE ]]; then
+  cg_err "warning: no model table, so the models this session uses are not checked; see: claude-go-ctl models"
+else
+  problems="$(unusable_models)"
+  if [[ -n $problems ]]; then
+    while IFS= read -r line; do cg_err "$line"; done <<<"$problems"
+    exit 1
+  fi
 fi
-cg_proxy_start "$CG_REPO"
 
 claude_bin="${CLAUDE_GO_CLAUDE_BIN:-$(command -v claude || true)}"
 [[ -n $claude_bin ]] || { cg_err "claude (Claude Code) not found on PATH"; exit 1; }
 
-# --- route Claude Code to the proxy ---
-export ANTHROPIC_BASE_URL="$CG_URL"
-export ANTHROPIC_AUTH_TOKEN="$LITELLM_MASTER_KEY"   # Bearer auth: no login prompt, subscription login stays inactive
-unset ANTHROPIC_API_KEY CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
-# Only the proxy (already running) needs the Go key. Claude Code hands its
-# environment to every command the model runs, so don't pass the key along.
-unset OPENCODE_GO_API_KEY LITELLM_MASTER_KEY CLAUDE_GO_ANTHROPIC_BASE CLAUDE_GO_OPENAI_BASE
+# --- route Claude Code to Go ---
+export ANTHROPIC_BASE_URL="$OPENCODE_GO_BASE/anthropic"
+# The key comes from apiKeyHelper (config/claude-settings.json). An inherited
+# Anthropic token must never be sent to Go, and Claude Code hands its
+# environment to every command the model runs, so the Go key stays out of it.
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENCODE_GO_API_KEY \
+  CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
 
 # --- model tiers (Claude Code's opus/sonnet/haiku aliases map onto Go models) ---
 export ANTHROPIC_MODEL="$CLAUDE_GO_MODEL"                 # --model overrides this
@@ -140,17 +134,15 @@ export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_GO_HAIKU_MODEL"  # background task
 if [[ -n ${CLAUDE_GO_SUBAGENT_MODEL:-} ]]; then export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_GO_SUBAGENT_MODEL"; fi
 if [[ -n ${CLAUDE_GO_COMPACT_WINDOW:-} ]]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_GO_COMPACT_WINDOW"; fi
 
-# --- Go client etiquette ---
-# Go asks for a stable per-conversation session ID in x-opencode-session (routing +
-# prompt caching). One per claude-go process; the proxy forwards x-* headers upstream.
-# It forwards *every* x-* header, so an inherited ANTHROPIC_CUSTOM_HEADERS (meant for
-# Anthropic, often a gateway token) is dropped: CLAUDE_GO_CUSTOM_HEADERS is the opt-in
-# for headers that should reach OpenCode Go.
-sid="$(cg_uuid)"
+# --- custom headers ---
+# An inherited ANTHROPIC_CUSTOM_HEADERS is meant for Anthropic (often a gateway
+# token) and is dropped: CLAUDE_GO_CUSTOM_HEADERS is the opt-in for headers
+# that should reach OpenCode Go.
 if [[ -n ${ANTHROPIC_CUSTOM_HEADERS:-} ]]; then
   cg_info "not sending ANTHROPIC_CUSTOM_HEADERS to OpenCode Go (use CLAUDE_GO_CUSTOM_HEADERS for headers meant for Go)"
 fi
-export ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: $sid${CLAUDE_GO_CUSTOM_HEADERS:+$'\n'$CLAUDE_GO_CUSTOM_HEADERS}"
+unset ANTHROPIC_CUSTOM_HEADERS
+if [[ -n ${CLAUDE_GO_CUSTOM_HEADERS:-} ]]; then export ANTHROPIC_CUSTOM_HEADERS="$CLAUDE_GO_CUSTOM_HEADERS"; fi
 
 # --- compatibility with non-Anthropic backends ---
 export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1   # unknown anthropic-beta values make some backends 400
@@ -163,7 +155,7 @@ if [[ -n $(cg_unshared_claude_items "$CLAUDE_CONFIG_DIR")$(cg_unshared_claude_se
   cg_info "some of ~/.claude (instructions, skills or safety settings) does not apply to claude-go sessions; see: claude-go-ctl doctor"
 fi
 
-export CLAUDE_GO=1 CLAUDE_GO_SESSION="$sid"   # handy for statuslines and hooks
+export CLAUDE_GO=1   # handy for statuslines and hooks
 
 # --- guardrails for non-Anthropic models (config/claude-settings.json) ---
 # Passed as flag settings, which outrank ~/.claude-go/settings.json and a
@@ -174,9 +166,4 @@ claude_args=(--settings "$cg_settings")
 # --settings, --plugin-dir adds to the user's plugins instead of replacing them.
 claude_args+=(--plugin-dir "$CG_REPO/claude/plugins")
 
-if [[ $stop_on_exit == 1 && $CG_PROXY_STARTED == 1 ]]; then
-  # No exec here: exec would replace this shell and the EXIT trap would never run.
-  rc=0; "$claude_bin" "${claude_args[@]}" "$@" || rc=$?
-  exit "$rc"
-fi
 exec "$claude_bin" "${claude_args[@]}" "$@"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-go-ctl: manage the claude-go proxy and model catalog.
+# claude-go-ctl: check, test and maintain a claude-go install.
 set -euo pipefail
 
 cg_self="${BASH_SOURCE[0]}"
@@ -15,22 +15,15 @@ usage() {
   cat <<EOF
 claude-go-ctl $(cat "$CG_REPO/VERSION")  (repo: $CG_REPO)
 
-Proxy
-  start | stop | restart     manage the local LiteLLM proxy (claude-go starts it on demand)
-  status                     proxy health, pid, port, model count
-  logs [-f]                  show (or follow) the proxy log
-
 Models
-  models                     list catalog models, protocols and current tier mapping
-  test [MODEL...]            live round-trip through proxy -> Go (default: the models your tiers use; a few tokens)
-  sync-models                diff config/models.tsv against Go's live /v1/models (exit 1 when it lists a
-                             retired model, a changed protocol, or an enabled model Go no longer allows)
-  regen                      regenerate config/litellm.yaml from config/models.tsv (restarts a running proxy)
+  models                     refresh the model table from Go's model list and print it, with the tier mapping
+  test [MODEL...]            one request per model straight to Go (default: the models your tiers use; a few tokens).
+                             OK only when Go answers with the model asked for
 
 Maintenance
-  doctor                     check dependencies, config, proxy and upstream reachability
-  update                     git pull --ff-only, reinstall pinned LiteLLM if changed, regen, restart
-  env                        print the config file path, the settings it sets (not the keys), upstream and port
+  doctor                     check dependencies, config, the key, the model table and the tiers
+  update                     git pull --ff-only, then run the pulled doctor
+  env                        print the config file path, the settings it sets (not the key) and the upstream
   gastown                    print a Gas Town agent preset that runs claude-go
 EOF
 }
@@ -42,36 +35,22 @@ tiers() {
   return 0
 }
 
-catalog_ids() { awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 && $3=="yes" {print $1}' "$CG_REPO/config/models.tsv"; }
-
-cmd_status() {
-  cg_load_env
-  local pid; pid="$(cg_proxy_pid || true)"
-  if cg_proxy_healthy; then
-    local n
-    n="$(cg_curl_auth "$LITELLM_MASTER_KEY" -s -m 5 "$CG_URL/v1/models" | grep -o '"id"' | wc -l | tr -d ' ')"
-    echo "proxy: healthy on $CG_URL (pid ${pid:-unknown}), $n models"
-    cg_proxy_stale_warning "$CG_REPO"
-  else
-    echo "proxy: not running (${pid:+stale pid $pid, }port $CLAUDE_GO_PORT)"
-  fi
-  echo "upstream: $OPENCODE_GO_BASE"
-  echo "tiers:"; tiers
-}
-
+# Go's model list is public, so this needs no key. A failed refresh still
+# prints the table it kept, and exits 1.
 cmd_models() {
-  cg_load_env
-  printf '%-30s %-10s %s\n' MODEL PROTOCOL NOTE
-  awk -F'\t' '!/^[[:space:]]*#/ && NF>=3 {
-      tag = ($3 == "yes") ? "" : "  [disabled]"
-      printf "%-30s %-10s %s%s\n", $1, $2, $4, tag }' "$CG_REPO/config/models.tsv"
+  cg_load_settings
+  local rc=0
+  cg_models_refresh "$CG_REPO" || rc=1
+  [[ -f $CG_MODELS_FILE ]] || return 1
+  printf '%-30s %s\n' MODEL NOTE
+  awk -F'\t' '{ printf "%-30s %s%s\n", $1, $3, ($2 == "yes") ? "" : "  [disabled]" }' "$CG_MODELS_FILE"
   echo; echo "tier mapping (edit in $CG_ENV_FILE):"; tiers
+  return $rc
 }
 
-# One tiny /v1/messages call per model through the proxy.
+# One small /v1/messages call per model, straight to Go.
 cmd_test() {
   cg_load_env
-  cg_proxy_start "$CG_REPO"
   local models=("$@") name model_id
   # With no arguments, the models this installation's tiers use, each once.
   if [[ ${#models[@]} -eq 0 ]]; then
@@ -82,37 +61,34 @@ cmd_test() {
       models+=("$model_id")
     done
   fi
-  local sid; sid="$(cg_uuid)"; local rc=0 m out t0 t1
+  [[ ${#models[@]} -gt 0 ]] || { cg_err "no model to test: every tier names an alias"; return 1; }
+  local sid; sid="$(cg_uuid)"; local rc=0 m out answered t0 t1
   for m in "${models[@]}"; do
     t0=$(date +%s)
-    out="$(cg_curl_auth "$LITELLM_MASTER_KEY" -s -m 120 "$CG_URL/v1/messages" \
+    out="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -m 120 "$OPENCODE_GO_BASE/anthropic/v1/messages" \
       -H "content-type: application/json" \
       -H "anthropic-version: 2023-06-01" -H "x-opencode-session: $sid" \
       -d "{\"model\":\"$m\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ok\"}]}")" || true
     t1=$(date +%s)
-    if grep -Eq '"type": ?"message"' <<<"$out" && ! grep -q '"type":"error"' <<<"$out"; then
-      printf '  OK    %-28s %2ss\n' "$m" "$((t1 - t0))"
-    else
+    # The model Go says answered, when the reply is a message.
+    answered="$(python3 -c '
+import json, sys
+try:
+    reply = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+if not isinstance(reply, dict) or reply.get("type") != "message":
+    sys.exit(1)
+print(reply.get("model"))' <<<"$out")" || answered=""
+    if [[ -z $answered ]]; then
       printf '  FAIL  %-28s %s\n' "$m" "$(tr -d '\n' <<<"$out" | cut -c1-240)"; rc=1
+    elif [[ $answered != "$m" ]]; then
+      printf '  FAIL  %-28s asked for %s, Go answered with %s\n' "$m" "$m" "$answered"; rc=1
+    else
+      printf '  OK    %-28s Go answered with %s  %ss\n' "$m" "$answered" "$((t1 - t0))"
     fi
   done
   return $rc
-}
-
-cmd_sync_models() {
-  cg_load_settings
-  # The model list is public, so the key stays out of this request.
-  local live py
-  live="$(curl -sSf -m 20 "$OPENCODE_GO_BASE/v1/models")" \
-    || { cg_err "could not fetch $OPENCODE_GO_BASE/v1/models"; return 1; }
-  py="$(cg_python)" || return 1
-  "$py" "$CG_REPO/scripts/sync-models.py" "$CG_REPO/config/models.tsv" <<<"$live"
-}
-
-cmd_regen() {
-  bash "$CG_REPO/scripts/gen-config.sh"
-  cg_load_env
-  if cg_proxy_pid >/dev/null; then cg_proxy_stop; cg_proxy_start "$CG_REPO"; fi
 }
 
 cmd_doctor() {
@@ -123,9 +99,7 @@ cmd_doctor() {
 
   echo "dependencies"
   if command -v claude >/dev/null; then ok "claude $(claude --version 2>/dev/null | head -1)"; else no "claude not on PATH"; fi
-  for b in curl git; do command -v $b >/dev/null && ok "$b" || no "$b not on PATH"; done
-  local uv_bin=""
-  if uv_bin="$(cg_uv 2>/dev/null)"; then ok "uv ($uv_bin)"; else no "uv not found on PATH or in ~/.local/bin (install.sh installs it)"; fi
+  for b in curl git python3; do command -v $b >/dev/null && ok "$b" || no "$b not on PATH"; done
   if [[ $(uname -s) == Linux ]]; then  # Claude Code's Bash sandbox; macOS has it built in
     for b in bwrap socat; do
       command -v $b >/dev/null && ok "$b (sandbox)" || warn "$b not on PATH: Bash runs unsandboxed (install bubblewrap and socat)"
@@ -138,17 +112,6 @@ cmd_doctor() {
       printf '        or allow unprivileged user namespaces: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0\n'
     fi
   fi
-  local lb lv pinned; pinned="$(cat "$CG_REPO/config/LITELLM_VERSION")"
-  if lb="$(cg_litellm_bin 2>/dev/null)"; then
-    lv=""
-    [[ -n $uv_bin ]] && lv="$("$uv_bin" tool list 2>/dev/null | awk '/^litellm /{print $2}' | tr -d v)"
-    case "$lv" in
-      1.82.7|1.82.8) no "litellm $lv is a COMPROMISED release (March 2026). Uninstall now and rotate credentials." ;;
-      "$pinned") ok "litellm $lv (pinned) at $lb" ;;
-      "") warn "litellm at $lb (version unknown; pinned is $pinned)" ;;
-      *) warn "litellm $lv installed, repo pins $pinned (run: claude-go-ctl update)" ;;
-    esac
-  else no "litellm not installed (run install.sh)"; fi
 
   echo "config"
   if [[ -f $CG_ENV_FILE ]]; then
@@ -157,20 +120,6 @@ cmd_doctor() {
   else no "$CG_ENV_FILE missing (run install.sh)"; echo; return 1; fi
   cg_load_env
   [[ ${#OPENCODE_GO_API_KEY} -gt 10 ]] && ok "OPENCODE_GO_API_KEY set" || no "OPENCODE_GO_API_KEY looks empty"
-  [[ -f $CG_REPO/config/litellm.yaml ]] && ok "config/litellm.yaml ($(grep -c '^  - model_name:' "$CG_REPO/config/litellm.yaml") models)" || no "config/litellm.yaml missing (claude-go-ctl regen)"
-  local generated; generated="$(mktemp)"
-  if ! bash "$CG_REPO/scripts/gen-config.sh" "$CG_REPO/config/models.tsv" "$generated" >/dev/null 2>&1; then
-    no "config/models.tsv has errors (claude-go-ctl regen names them)"
-  elif ! cmp -s "$generated" "$CG_REPO/config/litellm.yaml"; then
-    warn "config/litellm.yaml is not what config/models.tsv generates (claude-go-ctl regen)"
-  fi
-  rm -f "$generated"
-  local name m
-  for name in $CG_TIER_VARS; do
-    m="${!name:-}"
-    [[ -z $m ]] && continue
-    if cg_model_enabled "$CG_REPO" "$m"; then ok "$name $m"; else no "$name=$m is not an enabled model in config/models.tsv"; fi
-  done
   local cfg="${CLAUDE_GO_CONFIG_DIR:-$HOME/.claude-go}"
   [[ -d $cfg ]] && ok "Claude Code config dir $cfg" || warn "$cfg does not exist yet (created on first run)"
   local item missing
@@ -182,30 +131,38 @@ cmd_doctor() {
   while read -r item; do
     [[ -n $item ]] && warn "\"$item\" in ~/.claude/settings.json does not apply to claude-go; copy what you need to $cfg/settings.json"
   done <<<"$missing"
+  # Files that the LiteLLM proxy of claude-go 0.2.0 and earlier left in the state directory.
+  local leftovers="" f
+  for f in proxy.pid litellm-installed-by-claude-go; do
+    [[ -e $CG_STATE_HOME/$f ]] && leftovers+=" $CG_STATE_HOME/$f"
+  done
+  [[ -z $leftovers ]] || warn "claude-go no longer uses LiteLLM. Delete$leftovers, stop any LiteLLM proxy still running, and remove LiteLLM with: uv tool uninstall litellm"
 
   echo "upstream"
-  local code live
-  live="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -w '\n%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
-  code="${live##*$'\n'}"
+  # Go answers 200 to a request with no key, so the key is sent: a wrong one gets 401.
+  local code
+  code="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -o /dev/null -w '%{http_code}' -m 15 "$OPENCODE_GO_BASE/v1/models" || true)"
   case "$code" in
-    200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted"
-      # The catalog is a file in this checkout and Go retires models. A tier on a
-      # retired model passes the catalog check above and fails on first use.
-      for name in $CG_TIER_VARS; do
-        m="${!name:-}"; m="${m%%\[*}"
-        if [[ -z $m ]] || cg_tier_alias "$m"; then continue; fi
-        { grep -qF "\"id\":\"$m\"" <<<"$live" || grep -qF "\"id\": \"$m\"" <<<"$live"; } \
-          || no "$name=$m is no longer offered by Go (run: claude-go-ctl update, or choose another in $CG_ENV_FILE)"
-      done ;;
+    200) ok "$OPENCODE_GO_BASE/v1/models reachable, key accepted" ;;
     401|403) no "$OPENCODE_GO_BASE rejected the key (HTTP $code)" ;;
     000) no "cannot reach $OPENCODE_GO_BASE (network/proxy?)" ;;
     *) warn "$OPENCODE_GO_BASE/v1/models returned HTTP $code" ;;
   esac
 
-  echo "proxy"
-  if cg_proxy_healthy; then ok "healthy on $CG_URL"
-  elif cg_proxy_start "$CG_REPO"; then ok "started and healthy on $CG_URL"
-  else no "proxy failed to start (see $CG_LOG_FILE)"; fi
+  echo "models"
+  if cg_models_refresh "$CG_REPO" 2>/dev/null; then
+    ok "model table refreshed: $(awk -F'\t' '$2 == "yes"' "$CG_MODELS_FILE" | wc -l | tr -d ' ') of $(wc -l <"$CG_MODELS_FILE" | tr -d ' ') text models enabled ($CG_MODELS_FILE)"
+  elif [[ -f $CG_MODELS_FILE ]]; then no "could not refresh the model table from $OPENCODE_GO_BASE/v1/models; checking the tiers against the one kept"
+  else no "could not fetch the model table from $OPENCODE_GO_BASE/v1/models, so the tiers are not checked"; fi
+  local name m reason
+  if [[ -f $CG_MODELS_FILE ]]; then
+    for name in $CG_TIER_VARS; do
+      m="${!name:-}"
+      [[ -z $m ]] && continue
+      reason="$(cg_model_reason "$m")"
+      if [[ -z $reason ]]; then ok "$name $m"; else no "$name=$m $reason"; fi
+    done
+  fi
 
   echo
   if [[ $bad -eq 0 ]]; then echo "doctor: all good. Try: claude-go-ctl test"; else echo "doctor: problems found (see above)"; fi
@@ -213,16 +170,9 @@ cmd_doctor() {
 }
 
 cmd_update() {
-  local before after
-  before="$(cat "$CG_REPO/config/LITELLM_VERSION" "$CG_REPO/config/LITELLM_EXCLUDE_NEWER" | tr '\n' ' ')"
   git -C "$CG_REPO" pull --ff-only
-  after="$(cat "$CG_REPO/config/LITELLM_VERSION" "$CG_REPO/config/LITELLM_EXCLUDE_NEWER" | tr '\n' ' ')"
-  if [[ $before != "$after" ]]; then
-    echo "LiteLLM pin changed ($before-> $after); reinstalling"
-    bash "$CG_REPO/install.sh" --litellm-only
-  fi
-  # The pulled code regenerates and restarts: this shell still holds the functions it read before.
-  exec "$CG_REPO/bin/claude-go-ctl" regen
+  # The pulled code checks the install: this shell still holds the functions it read before.
+  exec "$CG_REPO/bin/claude-go-ctl" doctor
 }
 
 cmd_env() {
@@ -230,14 +180,13 @@ cmd_env() {
   local settings
   if [[ ! -f $CG_ENV_FILE ]]; then echo "(no env file: every setting has its default)"
   else
-    # Every assignment the sourced file makes, indented or after export too, and no line that names a key.
+    # Every assignment the sourced file makes, indented or after export too, but no key.
     settings="$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$CG_ENV_FILE" \
-      | grep -v -E 'OPENCODE_GO_API_KEY|LITELLM_MASTER_KEY' || true)"
-    if [[ -n $settings ]]; then printf '%s\n' "$settings"; else echo "(no settings besides the keys: each one has its default)"; fi
+      | grep -v -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z0-9_]*KEY=' || true)"
+    if [[ -n $settings ]]; then printf '%s\n' "$settings"; else echo "(no settings besides the key: each one has its default)"; fi
   fi
   cg_load_settings
   echo "upstream: $OPENCODE_GO_BASE"
-  echo "port: $CLAUDE_GO_PORT"
 }
 
 cmd_gastown() {
@@ -279,15 +228,8 @@ EOF
 }
 
 case "${1:-help}" in
-  start)    cg_load_env; cg_proxy_start "$CG_REPO" && cmd_status ;;
-  stop)     cg_load_settings; cg_proxy_stop ;;
-  restart)  cg_load_env; cg_proxy_stop; cg_proxy_start "$CG_REPO" && cmd_status ;;
-  status)   cmd_status ;;
-  logs)     shift; cg_load_settings; if [[ ${1:-} == -f ]]; then tail -f "$CG_LOG_FILE"; else tail -50 "$CG_LOG_FILE"; fi ;;
   models)   cmd_models ;;
   test)     shift; cmd_test "$@" ;;
-  sync-models) cmd_sync_models ;;
-  regen)    cmd_regen ;;
   doctor)   cmd_doctor ;;
   update)   cmd_update ;;
   env)      cmd_env ;;

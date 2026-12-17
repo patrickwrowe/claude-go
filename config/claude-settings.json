@@ -4,6 +4,8 @@
     "pr": "Generated with claude-go @CG_VERSION@: Claude Code on OpenCode Go, session started on @CG_MODEL@"
   },
 
+  "apiKeyHelper": "'@CG_REPO@/lib/go-key.sh' '@CG_ENV_FILE@'",
+
   "permissions": {
     "disableBypassPermissionsMode": "disable",
     "disableAutoMode": "disable",
@@ -30,7 +32,6 @@
     "credentials": {
       "envVars": [
         { "name": "ANTHROPIC_AUTH_TOKEN", "mode": "deny" },
-        { "name": "LITELLM_MASTER_KEY", "mode": "deny" },
         { "name": "OPENCODE_GO_API_KEY", "mode": "deny" }
       ]
     },
