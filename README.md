@@ -11,16 +11,17 @@ claude-go        ->  LiteLLM on 127.0.0.1:4141  ->  opencode.ai/inference/go
                         '- grok, gpt-*-luna, muse-ember : translated to the Responses API
 ```
 
-Claude Code speaks the Anthropic Messages API. Go's gateway now accepts Messages requests
-for every text model and translates for a model that speaks another API, so Claude Code
-can be pointed straight at Go with two environment variables ([Go's Claude Code
-page](https://opencode.ai/docs/console/harnesses/claude-code)). claude-go is for doing it
-with more care. A local [LiteLLM](https://docs.litellm.ai/) proxy holds the Go key, so the
-key never enters Claude Code's environment, and sends each model the API it speaks
-natively. A settings layer, the Bash sandbox, a mandatory skill and a guard on destructive
-commands assume that the model may not be Claude (see Guardrails). And sessions keep their own
-Claude Code config dir, so plain `claude` and your subscription stay as they are.
-Everything is plain bash plus a pinned LiteLLM, installed per machine from this repo.
+Claude Code speaks the Anthropic Messages API. Go's gateway now accepts Messages requests for
+every text model and translates for a model that speaks another API, so Claude Code can be
+pointed straight at Go with two environment variables ([Go's Claude Code
+page](https://opencode.ai/docs/console/harnesses/claude-code)). claude-go is for doing it with
+more care. A local [LiteLLM](https://docs.litellm.ai/) proxy holds the Go key, so the key
+never enters Claude Code's environment, and sends each model the API it speaks natively
+(Gemini excepted, which goes through Go's translation). A settings layer, the Bash sandbox, a
+mandatory skill and a guard on destructive commands assume that the model may not be Claude
+(see Guardrails). And sessions keep their own Claude Code config dir, so plain `claude` and
+your subscription stay as they are. Everything is plain bash plus a pinned LiteLLM, installed
+per machine from this repo.
 
 ## Quick start
 
