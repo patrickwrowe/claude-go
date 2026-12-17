@@ -40,14 +40,18 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
   from `~/.config/claude-go/env`.
 - Models are checked against a table built from Go's live, public model list
   (`~/.local/state/claude-go/models.tsv`), not a catalog committed in the repo. `claude-go`
-  refreshes it when a model is missing from it, and `claude-go-ctl models` and `doctor`
-  refresh it every time. A model Go marks as training on requests, or as free tier, is
-  disabled and cannot be enabled.
+  refreshes it when a model is missing from it or the table is more than a day old, and
+  `claude-go-ctl models` and `doctor` refresh it every time. A failed refresh keeps the old
+  table and says so. A model Go marks as training on requests, or as free tier, or whose
+  entry does not say whether it trains on requests, is disabled and cannot be enabled. A
+  model whose id is not made of `A-Za-z0-9._:/@+-` is left out of the table.
 - The default tiers are `glm-5.3` for the default model and `opus`, `kimi-k3.1-pro` for
   `sonnet` and `hy4-flash` for `haiku`. 0.1.0's `opus` tier, `kimi-k2.7-code`, has been
   retired by Go.
 - `claude-go-ctl test` sends its requests straight to Go. With no models it tests the models
   your tiers use, each once, and it reports `OK` only when Go answers with the model asked for.
+  It refuses a model the table disables or does not list, with the launcher's reason, and
+  sends no request for it. A `FAIL` line carries Go's error text.
 - `claude-go-ctl models` needs no env file and no key, and marks disabled models `[disabled]`.
 - `claude-go-ctl env` prints the settings the env file sets, indented or after `export` too,
   then the upstream, where it used to print the template's comment lines too. It prints no

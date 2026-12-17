@@ -113,7 +113,8 @@ class MockGo(BaseHTTPRequestHandler):
         if path not in ("/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens"):
             return self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": path}})
         if self._key_given() != KEY:
-            return self._json(401, {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}})
+            # It repeats the key it was given, so tests can check that claude-go never shows Go's echo of it.
+            return self._json(401, {"type": "error", "error": {"type": "authentication_error", "message": f"bad key {self._key_given()}"}})
         if path.endswith("/count_tokens"):
             return self._json(200, {"input_tokens": 42})
 

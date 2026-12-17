@@ -18,7 +18,8 @@ claude-go-ctl $(cat "$CG_REPO/VERSION")  (repo: $CG_REPO)
 Models
   models                     refresh the model table from Go's model list and print it, with the tier mapping
   test [MODEL...]            one request per model straight to Go (default: the models your tiers use; a few tokens).
-                             OK only when Go answers with the model asked for
+                             OK only when Go answers with the model asked for. A model the table
+                             disables or does not list fails with the reason and gets no request
 
 Maintenance
   doctor                     check dependencies, config, the key, the model table and the tiers
@@ -51,7 +52,7 @@ cmd_models() {
 # One small /v1/messages call per model, straight to Go.
 cmd_test() {
   cg_load_env
-  local models=("$@") name model_id
+  local models=("$@") name model_id answered
   # With no arguments, the models this installation's tiers use, each once.
   if [[ ${#models[@]} -eq 0 ]]; then
     for name in $CG_TIER_VARS; do
@@ -62,27 +63,50 @@ cmd_test() {
     done
   fi
   [[ ${#models[@]} -gt 0 ]] || { cg_err "no model to test: every tier names an alias"; return 1; }
-  local sid; sid="$(cg_uuid)"; local rc=0 m out answered t0 t1
+  # The launcher's check: a model the table disables or does not list gets no request.
+  local m reason
   for m in "${models[@]}"; do
+    if cg_models_due || { [[ -f $CG_MODELS_FILE ]] && [[ -n $(cg_model_reason "$m") ]]; }; then
+      cg_models_refresh "$CG_REPO" || true
+      break
+    fi
+  done
+  [[ -f $CG_MODELS_FILE ]] || cg_err "warning: no model table, so the models are not checked; see: claude-go-ctl models"
+  local sid; sid="$(cg_uuid)"; local rc=0 body out reply t0 t1
+  for m in "${models[@]}"; do
+    reason=""; [[ ! -f $CG_MODELS_FILE ]] || reason="$(cg_model_reason "$m")"
+    if [[ -n $reason ]]; then printf '  FAIL  %-28s %s\n' "$m" "$reason"; rc=1; continue; fi
+    body="$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "max_tokens": 64,
+      "messages": [{"role": "user", "content": "Reply with exactly: ok"}]}))' "$m")"
     t0=$(date +%s)
     out="$(cg_curl_auth "$OPENCODE_GO_API_KEY" -s -m 120 "$OPENCODE_GO_BASE/anthropic/v1/messages" \
       -H "content-type: application/json" \
-      -H "anthropic-version: 2023-06-01" -H "x-opencode-session: $sid" \
-      -d "{\"model\":\"$m\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ok\"}]}")" || true
+      -H "anthropic-version: 2023-06-01" -H "x-opencode-session: $sid" -d "$body")" || true
     t1=$(date +%s)
-    # The model Go says answered, when the reply is a message.
-    answered="$(python3 -c '
+    # "model <id>" when the reply is a message, otherwise "error <Go's error text>".
+    reply="$(python3 -c '
 import json, sys
+text = sys.stdin.read()
 try:
-    reply = json.load(sys.stdin)
+    reply = json.loads(text)
 except ValueError:
-    sys.exit(1)
-if not isinstance(reply, dict) or reply.get("type") != "message":
-    sys.exit(1)
-print(reply.get("model"))' <<<"$out")" || answered=""
-    if [[ -z $answered ]]; then
-      printf '  FAIL  %-28s %s\n' "$m" "$(tr -d '\n' <<<"$out" | cut -c1-240)"; rc=1
-    elif [[ $answered != "$m" ]]; then
+    reply = None
+if isinstance(reply, dict) and reply.get("type") == "message":
+    print("model", reply.get("model"))
+    sys.exit()
+error = reply.get("error") if isinstance(reply, dict) else None
+if isinstance(error, dict):
+    text = ": ".join(str(error[field]) for field in ("type", "message") if error.get(field))
+elif isinstance(error, str):
+    text = error
+print("error", " ".join(text.split()) or "no answer from Go")' <<<"$out")"
+    if [[ $reply == error\ * ]]; then
+      reply="${reply#error }"; reply="${reply//"$OPENCODE_GO_API_KEY"/<key>}"
+      printf '  FAIL  %-28s %s\n' "$m" "${reply:0:200}"; rc=1
+      continue
+    fi
+    answered="${reply#model }"
+    if [[ $answered != "$m" ]]; then
       printf '  FAIL  %-28s asked for %s, Go answered with %s\n' "$m" "$m" "$answered"; rc=1
     else
       printf '  OK    %-28s Go answered with %s  %ss\n' "$m" "$answered" "$((t1 - t0))"

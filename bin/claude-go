@@ -82,7 +82,8 @@ done
 # A typo or a disabled model would only fail when that tier is first used,
 # for haiku quietly in background work (titles, summaries, Explore agent), and
 # Go's error for a --model one does not say why. Each is checked against the
-# model table; a miss refreshes the table once, since Go adds models.
+# model table; a miss refreshes the table once, since Go adds models, and so
+# does a table more than a day old. A failed refresh keeps the old table.
 checks=""
 for v in $CG_TIER_VARS; do
   if [[ -n ${!v:-} ]]; then checks+="$v ${!v}"$'\n'; fi
@@ -104,7 +105,7 @@ unusable_models() {
     if [[ -n $reason ]]; then printf '%s (%s) %s\n' "$model" "$where" "$reason"; fi
   done <<<"$checks"
 }
-if [[ ! -f $CG_MODELS_FILE || -n $(unusable_models) ]]; then cg_models_refresh "$CG_REPO" || true; fi
+if cg_models_due || [[ -n $(unusable_models) ]]; then cg_models_refresh "$CG_REPO" || true; fi
 if [[ ! -f $CG_MODELS_FILE ]]; then
   cg_err "warning: no model table, so the models this session uses are not checked; see: claude-go-ctl models"
 else

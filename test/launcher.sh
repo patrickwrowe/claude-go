@@ -237,16 +237,38 @@ cp "$table" "$work/table.before"
 refused "an unreachable list with a table that lacks the model: refused" "glm-5.3x (--model) is not a model OpenCode Go lists" \
   env OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go" -p hi --model glm-5.3x
 check "...saying the table is unchanged, and it is" eval 'grep -q "could not fetch.*is unchanged" <<<"$out" && cmp -s "$table" "$work/table.before"'
+# A table more than a day old is refreshed at launch.
+old_table() { cp "$work/table.before" "$table"; touch -t 202001010000 "$table"; }
+old_table
+python3 -c '
+import json, sys
+models = json.load(open(sys.argv[1]))
+for model in models["data"]:
+    if model["id"] == "glm-5.3":
+        model["go"]["training"] = True
+json.dump(models, open(sys.argv[1], "w"))' "$work/models.json"
+refused "a table over a day old is refreshed: a tier Go has since marked as training is refused" \
+  "glm-5.3 (CLAUDE_GO_MODEL) is listed by OpenCode Go but disabled in claude-go: TRAINS ON YOUR DATA" "$here/bin/claude-go" -p hi
+cp "$here/test/fixtures/go-models.json" "$work/models.json"
+old_table
+out="$(run env OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go" -p hi 2>&1)"
+check "a table over a day old and an unreachable list: claude starts on the old table, with one warning" \
+  eval 'ran && [[ $(grep -c "could not fetch.*is unchanged" <<<"$out") == 1 ]] && cmp -s "$table" "$work/table.before"'
 rm -f "$table"
 out="$(run env OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go" -p hi 2>&1)"
 check "an unreachable list and no table: a warning that models are not checked, and claude starts" \
   eval 'ran && grep -q "models this session uses are not checked" <<<"$out" && [[ ! -e $table ]]'
+mkdir -p "$work/state-file"; : >"$work/state-file/claude-go"
+out="$(run env XDG_STATE_HOME="$work/state-file" "$here/bin/claude-go" -p hi 2>&1)"
+check "a state directory that cannot be written: one message naming it and the cause, and claude starts" \
+  eval 'ran && [[ $(grep -c "$work/state-file/claude-go" <<<"$out") == 1 ]] \
+        && grep -qE "cannot write the model table in $work/state-file/claude-go: .*(File exists|Not a directory)" <<<"$out"'
 
 echo "== claude-go-ctl models"
 out="$(run env CLAUDE_GO_ENV_FILE="$work/no-such-env" "$here/bin/claude-go-ctl" models 2>&1)"; rc=$?
 check "models needs no env file or key, refreshes the table and prints it" \
   eval '[[ $rc == 0 && -f $table ]] && grep -qE "^glm-5.3 +Go allowance \\\$200/month; zero data retention$" <<<"$out"'
-check "...marking disabled models" grep -qE '^beam-contributor +TRAINS ON YOUR DATA; disabled by default  \[disabled\]$' <<<"$out"
+check "...marking disabled models" grep -qE '^beam-contributor +TRAINS ON YOUR DATA; disabled  \[disabled\]$' <<<"$out"
 check "...and the tier mapping" eval 'grep -qE "^  sonnet +kimi-k3.1-pro$" <<<"$out" && grep -qE "^  haiku +hy4-flash$" <<<"$out"'
 cp "$table" "$work/table.before"
 echo 'not json' >"$work/models.json"
@@ -276,7 +298,19 @@ check "a reply from another model is a FAIL naming both" \
   eval '[[ $rc == 1 ]] && grep -qE "^  FAIL +glm-5.3 +asked for glm-5.3, Go answered with some-other-model$" <<<"$out"'
 printf 'OPENCODE_GO_API_KEY=sk-wrong-key-123\n' >"$work/wrong.env"; chmod 600 "$work/wrong.env"
 out="$(run env CLAUDE_GO_ENV_FILE="$work/wrong.env" "$here/bin/claude-go-ctl" test glm-5.3 2>&1)"; rc=$?
-check "a rejected key is a FAIL with Go's answer" eval '[[ $rc == 1 ]] && grep -qE "^  FAIL +glm-5.3 .*authentication_error" <<<"$out"'
+check "a rejected key is a FAIL with Go's error text, and without the key Go echoed" \
+  eval '[[ $rc == 1 ]] && grep -qE "^  FAIL +glm-5.3 +authentication_error: bad key " <<<"$out" && ! grep -q sk-wrong-key-123 <<<"$out"'
+: >"$work/mock.jsonl"
+out="$(run "$here/bin/claude-go-ctl" test beam-contributor nope 2>&1)"; rc=$?
+check "test refuses a disabled model and one Go does not list, with the launcher's reasons" \
+  eval '[[ $rc == 1 ]] && grep -qE "^  FAIL +beam-contributor +is listed by OpenCode Go but disabled in claude-go: TRAINS ON YOUR DATA" <<<"$out" \
+        && grep -qE "^  FAIL +nope +is not a model OpenCode Go lists" <<<"$out"'
+check "...and sends no request for either" eval '! grep -q "\"POST\"" "$work/mock.jsonl"'
+cp "$table" "$work/table.before"
+printf 'odd"id\tyes\tnote\n' >>"$table"
+out="$(run "$here/bin/claude-go-ctl" test 'odd"id' 2>&1)"; rc=$?
+check "test sends a model id with a quote as valid JSON" eval '[[ $rc == 0 ]] && grep -qE "^  OK +odd\"id " <<<"$out"'
+cp "$work/table.before" "$table"
 out="$(run env CLAUDE_GO_MODEL=opus CLAUDE_GO_OPUS_MODEL=sonnet CLAUDE_GO_SONNET_MODEL=haiku CLAUDE_GO_HAIKU_MODEL=opus "$here/bin/claude-go-ctl" test 2>&1)"; rc=$?
 check "with every tier an alias, test says there is nothing to test" eval '[[ $rc == 1 ]] && grep -q "no model to test" <<<"$out"'
 

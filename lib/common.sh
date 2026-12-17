@@ -27,17 +27,26 @@ cg_tier_alias() {
 # fetch or an unreadable list leaves it as it was, and says so.
 cg_models_refresh() {
   local repo="$1" list tmp
-  if ! list="$(curl -sSf -m 20 "$OPENCODE_GO_BASE/v1/models")"; then
+  if ! list="$(curl -sSf --connect-timeout 5 -m 20 "$OPENCODE_GO_BASE/v1/models")"; then
     cg_err "could not fetch OpenCode Go's model list from $OPENCODE_GO_BASE/v1/models; the model table ($CG_MODELS_FILE) is unchanged"
     return 1
   fi
-  mkdir -p "$CG_STATE_HOME" && tmp="$(mktemp "$CG_MODELS_FILE.XXXXXX")" || return 1
+  if ! tmp="$( { mkdir -p "$CG_STATE_HOME" && mktemp "$CG_MODELS_FILE.XXXXXX"; } 2>&1)"; then
+    cg_err "cannot write the model table in $CG_STATE_HOME: ${tmp##*: }"
+    return 1
+  fi
   if ! python3 "$repo/scripts/models-table.py" <<<"$list" >"$tmp"; then
     rm -f "$tmp"
     cg_err "could not read OpenCode Go's model list from $OPENCODE_GO_BASE/v1/models; the model table ($CG_MODELS_FILE) is unchanged"
     return 1
   fi
   mv "$tmp" "$CG_MODELS_FILE"
+}
+
+# Is the model table missing, or more than a day old? Go can mark a model as
+# training on requests at any time.
+cg_models_due() {
+  [[ ! -f $CG_MODELS_FILE || -n $(find "$CG_MODELS_FILE" -mtime +0) ]]
 }
 
 # Prints why model $1 cannot be used, from the model table, or nothing when it

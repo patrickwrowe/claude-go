@@ -68,7 +68,7 @@ model. claude-go checks models only when a session starts, so pick an id that
 | command | what it does |
 |---|---|
 | `claude-go-ctl models` | refresh the model table from Go's model list, print each model with its note, and the tier mapping (needs no key) |
-| `claude-go-ctl test [MODEL...]` | one request per model straight to Go (default: the models your tiers use). `OK` only when Go answers with the model asked for |
+| `claude-go-ctl test [MODEL...]` | one request per model straight to Go (default: the models your tiers use). `OK` only when Go answers with the model asked for. A model the table disables or does not list is a `FAIL` with the reason, and gets no request |
 | `claude-go-ctl doctor` | dependencies, config, the key, the model table and the tiers |
 | `claude-go-ctl update` | `git pull --ff-only`, then the pulled `claude-go-ctl doctor` |
 | `claude-go-ctl env` | the config file path, the settings it sets (not the key) and the upstream |
@@ -100,12 +100,15 @@ variable you set there, exported or not, stays out of the session.
 `claude-go` checks each tier that is set, and a `--model` that differs from the default,
 against a table of Go's model list (`~/.local/state/claude-go/models.tsv`). It refuses a
 model that Go does not list, and one the table marks disabled: Go marks it as training on
-requests, or as free tier, which Go serves to OpenCode only. A disabled model cannot be
-enabled. Without this check a typo or a retired model would only surface when that tier is
-first used, and for the haiku tier that happens quietly, in background work. When there is
-no table yet, or a model is missing from it, `claude-go` fetches Go's public model list
-(`<base>/v1/models`, no key sent) once and checks again. If that fetch fails and there is no
-table at all, it warns and starts without the check. `claude-go-ctl models` and
+requests, or as free tier, which Go serves to OpenCode only, or when Go's list does not say
+whether it trains on requests. A disabled model cannot be enabled. Without this check a typo
+or a retired model would only surface when that tier is first used, and for the haiku tier
+that happens quietly, in background work. When there is no table yet, when it is more than a
+day old, or when a model is missing from it, `claude-go` fetches Go's public model list
+(`<base>/v1/models`, no key sent) once and checks again. If that fetch fails, it says so and
+checks against the table it has; if there is no table at all, it warns and starts without the
+check. `claude-go-ctl test` makes the same check, and sends no request for a model it
+refuses. `claude-go-ctl models` and
 `claude-go-ctl doctor` refresh the table too. The aliases `opus`, `sonnet` and `haiku`, and
 for `--model` also `opusplan` and `default`, resolve through the tiers and are accepted, as
 is a `[1m]` suffix. `best` and `fable` name Claude models that the tiers do not map, and are
@@ -270,7 +273,7 @@ when `python3` is missing.
 ## Maintenance
 
 **New or retired Go models.** Nothing to edit: the model table is rebuilt from Go's live list
-whenever a session names a model missing from it, and by `claude-go-ctl models` and
+whenever a session names a model missing from it or finds the table more than a day old, and by `claude-go-ctl models` and
 `claude-go-ctl doctor`. If Go retires a model one of your tiers uses, `claude-go` refuses to
 start and names the tier: set another model in `~/.config/claude-go/env`. If a default
 tier's model was retired, change the default in `lib/common.sh`; `test/release.sh` then
