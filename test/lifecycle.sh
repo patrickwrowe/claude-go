@@ -123,6 +123,14 @@ for alias in opusplan default; do
 done
 out="$(run "$here/bin/claude-go" -p hi --model best 2>&1)"; rc=$?
 check "--model best is refused as a Claude model" eval '[[ $rc != 0 ]] && grep -q "names a Claude model" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+out="$(run env CLAUDE_GO_HAIKU_MODEL=opusplan "$here/bin/claude-go" -p hi 2>&1)"; rc=$?
+check "a tier set to opusplan is refused: that alias is for --model" eval '[[ $rc != 0 ]] && grep -q "not an enabled model" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+# The proxy is up on $PORT. With another port in the config, a start would leave it behind untracked.
+sed "s/CLAUDE_GO_PORT=.*/CLAUDE_GO_PORT=$((PORT + 30))/" "$work/config/claude-go/env" >"$work/env.moved"; chmod 600 "$work/env.moved"
+first="$(pidfile)"
+out="$(run env CLAUDE_GO_ENV_FILE="$work/env.moved" "$here/bin/claude-go" -p hi 2>&1)"; rc=$?
+check "with the port changed under a running proxy, a start is refused and names its pid" eval '[[ $rc != 0 && -n $first ]] && grep -q "kill $first" <<<"$out" && ! grep -q "claude args" <<<"$out"'
+check "...and the running proxy is still the recorded one" eval 'up && [[ $(pidfile) == "$first" ]]'
 stop
 for refused in "--model glm-5.3x" "CLAUDE_GO_HAIKU_MODEL=nope"; do
   # shellcheck disable=SC2086
@@ -251,6 +259,12 @@ echo "$other" >"$state/proxy.pid"
 out="$(run "$here/bin/claude-go-ctl" stop 2>&1)"
 check "unrelated process in pid file is not ours" grep -q "not running" <<<"$out"
 check "...and is not killed" kill -0 "$other"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+# A recycled pid can land on a process that only mentions LiteLLM, such as an editor on its config.
+bash -c 'sleep 300' litellm.yaml & other=$!
+echo "$other" >"$state/proxy.pid"
+out="$(run "$here/bin/claude-go-ctl" stop 2>&1)"; rc=$?
+check "a process that only mentions litellm is not taken for the proxy" eval '[[ $rc == 0 ]] && grep -q "not running" <<<"$out"'
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 LITELLM="$work/bin/litellm-env" run "$here/bin/claude-go" -p hi >/dev/null 2>&1; rc=$?
 check "env-shebang litellm starts" eval '[[ $rc == 0 ]] && up'

@@ -18,7 +18,7 @@ page](https://opencode.ai/docs/console/harnesses/claude-code)). claude-go is for
 with more care. A local [LiteLLM](https://docs.litellm.ai/) proxy holds the Go key, so the
 key never enters Claude Code's environment, and sends each model the API it speaks
 natively. A settings layer, the Bash sandbox, a mandatory skill and a guard on destructive
-commands assume that the model is not Claude (see Guardrails). And sessions keep their own
+commands assume that the model may not be Claude (see Guardrails). And sessions keep their own
 Claude Code config dir, so plain `claude` and your subscription stay as they are.
 Everything is plain bash plus a pinned LiteLLM, installed per machine from this repo.
 
@@ -359,7 +359,7 @@ The version is the `VERSION` file. To release, bump it in `VERSION` and both
 in the proxy's User-Agent), and move the *Unreleased* notes of `CHANGELOG.md` under the
 new version. A release needs a person: once that commit is merged to `main`, run
 `gh workflow run ci.yml --ref main`. When that run passes, `.github/workflows/release.yml`
-tags the commit `v<version>` and publishes that section as the release notes. Runs started
+tags the head of `main`, which must be that commit, `v<version>` and publishes that section as the release notes. Runs started
 by a push, a pull request or the schedule never release. The dispatched run includes the
 catalog check, so a release cannot go out with a catalog that is wrong.
 

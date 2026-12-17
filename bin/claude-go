@@ -104,7 +104,8 @@ for v in $CG_TIER_VARS; do
     tier_ok=0
   fi
 done
-if [[ $CG_SESSION_MODEL != "$CLAUDE_GO_MODEL" ]] && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
+if [[ $CG_SESSION_MODEL != "$CLAUDE_GO_MODEL" ]] && ! cg_tier_alias "${CG_SESSION_MODEL%%\[*}" \
+   && ! cg_model_enabled "$CG_REPO" "$CG_SESSION_MODEL"; then
   case "${CG_SESSION_MODEL%%\[*}" in
     best|fable) cg_err "$CG_SESSION_MODEL (--model) names a Claude model that claude-go's tiers do not map; use opus, sonnet, haiku, opusplan, default or a model from: claude-go-ctl models" ;;
     *) cg_err "$CG_SESSION_MODEL (--model) is not an enabled model in config/models.tsv; see: claude-go-ctl models" ;;

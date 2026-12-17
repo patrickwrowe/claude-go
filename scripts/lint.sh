@@ -9,7 +9,7 @@ shellcheck --severity=warning "${shell_files[@]}"
 actionlint
 # \| and \+ are GNU extensions to basic regular expressions; BSD grep and sed on macOS
 # need grep -E / sed -E with | and +.
-if grep -nE '(grep|sed)[^#]*[\\][|+]' "${shell_files[@]}"; then
+if grep -nE '(^|[^[:alnum:]_])(grep|sed)[[:space:]][^#]*[\\][|+]' "${shell_files[@]}"; then
   echo "lint: GNU-only \\| or \\+ in a grep or sed pattern (above); use grep -E or sed -E" >&2
   exit 1
 fi

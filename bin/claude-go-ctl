@@ -134,7 +134,7 @@ cmd_doctor() {
     local bwrap_out
     if command -v bwrap >/dev/null && ! bwrap_out="$(bwrap --unshare-user --unshare-net --dev-bind / / /bin/true 2>&1)"; then
       no "bubblewrap cannot build a sandbox here (${bwrap_out%%$'\n'*}), so Claude Code would run Bash unsandboxed."
-      printf '        On Ubuntu 23.10 and later, AppArmor stops it. Install an AppArmor profile for bubblewrap,\n'
+      printf '        If this is Ubuntu 23.10 or later, AppArmor is the usual cause. Install an AppArmor profile for bubblewrap,\n'
       printf '        or allow unprivileged user namespaces: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0\n'
     fi
   fi

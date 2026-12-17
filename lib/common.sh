@@ -22,10 +22,11 @@ cg_tier_alias() {
   return 1
 }
 
-# Is $2 an enabled model in the catalog in $1 (or a tier alias)?
+# Is $2 an enabled model in the catalog in $1, or the alias of a tier? A tier
+# setting may name another tier, but not opusplan or default: those are for --model.
 cg_model_enabled() {
   local id="${2%%\[*}" mid proto enabled rest   # drop a "[1m]"-style suffix
-  cg_tier_alias "$id" && return 0
+  case "$id" in opus|sonnet|haiku) return 0 ;; esac
   while IFS=$'\t' read -r mid proto enabled rest; do
     [[ $mid == "$id" && $enabled == yes ]] && return 0
   done <"$1/config/models.tsv"
@@ -161,8 +162,11 @@ cg_proxy_recorded_pid() {
   [[ -f $CG_PID_FILE ]] || return 1
   local pid args; pid="$(cat "$CG_PID_FILE")"
   kill -0 "$pid" 2>/dev/null || return 1
+  # A proxy that died under a parent that never waits for it stays in the process
+  # table: claude-go execs claude, so Claude Code is that parent.
+  [[ $(ps -o stat= -p "$pid" 2>/dev/null) != Z* ]] || return 1
   args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
-  [[ $args == *litellm* ]] || return 1
+  [[ $args == *litellm*--port* ]] || return 1
   printf '%s\n' "$pid"
 }
 
@@ -228,6 +232,14 @@ _cg_proxy_start_locked() {
     cg_err "set CLAUDE_GO_PORT in $CG_ENV_FILE or stop the other process."
     return 1
   fi
+  # A second proxy would take over the pid file and leave the first one running
+  # where stop and uninstall.sh no longer find it.
+  local earlier
+  if earlier="$(cg_proxy_recorded_pid)"; then
+    cg_err "a proxy that claude-go started earlier (pid $earlier) is still running and does not answer on port $CLAUDE_GO_PORT:"
+    cg_err "the port changed since it started? stop it first with: kill $earlier"
+    return 1
+  fi
 
   local litellm; litellm="$(cg_litellm_bin)" || return 1
   cg_info "starting LiteLLM proxy on 127.0.0.1:$CLAUDE_GO_PORT (log: $CG_LOG_FILE)"
@@ -278,7 +290,7 @@ cg_proxy_stop() {
     echo "stopped proxy (pid $pid)"
   elif pid="$(cg_proxy_recorded_pid)"; then
     cg_err "$CG_PID_FILE names a running LiteLLM (pid $pid) that is not on port $CLAUDE_GO_PORT:"
-    cg_err "the port changed since it started? stop it with: kill $pid"
+    cg_err "the port changed since it started? stop it with: kill $pid (if no such process is left, remove $CG_PID_FILE)"
     return 1
   else
     echo "proxy not running (no live pid in $CG_PID_FILE)"
