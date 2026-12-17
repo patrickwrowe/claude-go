@@ -233,7 +233,7 @@ _cg_proxy_start_locked() {
     return 1
   fi
   # A second proxy would take over the pid file and leave the first one running
-  # where stop and uninstall.sh no longer find it.
+  # where stop and uninstall.sh cannot find it.
   local earlier
   if earlier="$(cg_proxy_recorded_pid)"; then
     cg_err "a proxy that claude-go started earlier (pid $earlier) is still running and does not answer on port $CLAUDE_GO_PORT:"

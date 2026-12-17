@@ -73,7 +73,7 @@ out="$(sync "$work/added.tsv")"; rc=$?
 [[ $rc == 0 ]] && grep -q $'^qwen4-max\tmessages\tyes' <<<"$out" && pass "a model Go added alone prints its line and exits 0" \
   || bad "a model Go added alone prints its line and exits 0 (got $rc)"
 # Each way the catalog can be wrong exits 1 on its own: a retired id, a stale
-# protocol, a model that now trains on requests but is still enabled.
+# protocol, a model that trains on requests but is still enabled.
 for wrong in retired protocol training; do
   case "$wrong" in
     retired)  { cat "$work/synced.tsv"; printf 'kimi-k2.7-code\tchat\tyes\tretired\n'; } >"$work/wrong.tsv" ;;
