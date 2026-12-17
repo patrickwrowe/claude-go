@@ -25,11 +25,16 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
 
 - Claude Code talks to Go's Anthropic Messages endpoint, `$OPENCODE_GO_BASE/anthropic`, with
   no local proxy in between. Go translates for a model that speaks another API.
-- The Go key reaches Claude Code through its `apiKeyHelper` setting: `lib/go-key.sh` reads it
-  from `~/.config/claude-go/env` and prints it. The key is not in the environment of Claude
-  Code or of the commands a session runs. It is read only from the env file: an
-  `OPENCODE_GO_API_KEY` exported in your shell is ignored. An inherited `ANTHROPIC_API_KEY` or
-  `ANTHROPIC_AUTH_TOKEN` is unset, so it is never sent to Go.
+- The Go key reaches Claude Code through its `apiKeyHelper` setting: `lib/go-key.sh`, a POSIX
+  sh script, reads it from `~/.config/claude-go/env` and prints it, without a trailing carriage
+  return. The key is not in the environment of Claude Code or of the commands a session runs.
+  It is read only from the env file: an `OPENCODE_GO_API_KEY` exported in your shell is
+  ignored. An inherited `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
+  `CLAUDE_CODE_OAUTH_TOKEN` is unset, so it is never sent to Go, and the sandbox denies
+  `CLAUDE_CODE_OAUTH_TOKEN` to commands.
+- The env file's variables reach Claude Code only as the settings `claude-go` makes of them.
+  Any other variable set there, exported or not, stays out of Claude Code's environment and
+  out of the commands a session runs.
 - The upstream is `https://opencode.ai/inference/go`, the base URL Go documents. An
   `OPENCODE_GO_BASE` set to the old `https://opencode.ai/zen/go` is refused: delete the line
   from `~/.config/claude-go/env`.
@@ -90,7 +95,9 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
 - `claude-go --once` and `--no-once`. `--once` is passed to `claude` like any other argument.
 - `claude-go-ctl start`, `stop`, `restart`, `status`, `logs`, `regen` and `sync-models`.
 - The settings `CLAUDE_GO_PORT`, `CLAUDE_GO_STOP_ON_EXIT` and `LITELLM_MASTER_KEY`. An env file
-  that still sets them works; claude-go ignores them.
+  that still sets them works; claude-go ignores them. `claude-go` unsets an inherited
+  `LITELLM_MASTER_KEY`, and the sandbox denies it to commands, since a proxy left running
+  still spends the Go key with it.
 - `install.sh --litellm-only`.
 - The `x-opencode-session` header on session requests. `claude-go-ctl test` still sends one.
 

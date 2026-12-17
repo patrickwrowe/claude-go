@@ -32,7 +32,9 @@
     "credentials": {
       "envVars": [
         { "name": "ANTHROPIC_AUTH_TOKEN", "mode": "deny" },
-        { "name": "OPENCODE_GO_API_KEY", "mode": "deny" }
+        { "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" },
+        { "name": "OPENCODE_GO_API_KEY", "mode": "deny" },
+        { "name": "LITELLM_MASTER_KEY", "mode": "deny" }
       ]
     },
     "filesystem": {

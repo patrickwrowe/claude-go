@@ -4,7 +4,7 @@
 # pixi run lint.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-shell_files=(install.sh uninstall.sh bin/claude-go bin/claude-go-ctl lib/common.sh scripts/*.sh test/*.sh claude/plugins/*/hooks/*.sh)
+shell_files=(install.sh uninstall.sh bin/claude-go bin/claude-go-ctl lib/common.sh lib/go-key.sh scripts/*.sh test/*.sh claude/plugins/*/hooks/*.sh)
 shellcheck --severity=warning "${shell_files[@]}"
 actionlint
 # \| and \+ are GNU extensions to basic regular expressions; BSD grep and sed on macOS

@@ -59,13 +59,18 @@ cg_model_reason() {
 # upstream and default tiers. It refuses nothing, so env and models still work
 # with a config that cg_load_env refuses. The key comes from the env file only:
 # Claude Code's apiKeyHelper (lib/go-key.sh) reads it from there.
+# The file's variables stay in this shell: a name it exports is unexported
+# again, so only what the launcher exports by name reaches Claude Code.
 cg_load_settings() {
   unset OPENCODE_GO_API_KEY
   if [[ -f $CG_ENV_FILE ]]; then
-    set -a
+    local exported name
+    exported=" $(compgen -e | tr '\n' ' ') "
     # shellcheck disable=SC1090
     . "$CG_ENV_FILE"
-    set +a
+    for name in $(compgen -e); do
+      case "$exported" in *" $name "*) ;; *) export -n "${name?}" ;; esac
+    done
   fi
   OPENCODE_GO_BASE="${OPENCODE_GO_BASE:-https://opencode.ai/inference/go}"
   OPENCODE_GO_BASE="${OPENCODE_GO_BASE%/}"

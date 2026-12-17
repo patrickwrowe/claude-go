@@ -10,12 +10,13 @@ Serves what claude-go and Claude Code use of Go:
                                            401 to one with a wrong key.
   POST /anthropic/v1/messages              Anthropic Messages, streaming or not
   POST /anthropic/v1/messages/count_tokens
+  HEAD on any path                         200, as for Claude Code's preconnect
 Any other path is a 404, so a request sent to the wrong place fails the test.
 
-Every POST is logged in full to $MOCK_LOG, one JSON line each (path, headers,
-model, system text, message text, tool names), so tests can assert on exactly
-what reached Go. Requests need the key $MOCK_KEY (default test-go-key), as a
-Bearer token or in x-api-key.
+Every request, whatever its method, is logged in full to $MOCK_LOG, one JSON
+line each (method, path, headers, model, system text, message text, tool
+names), so tests can assert on exactly what reached Go. POSTs need the key
+$MOCK_KEY (default test-go-key), as a Bearer token or in x-api-key.
 
 Replies:
   - "pong" by default, naming the model asked for, or $MOCK_REPLY_MODEL when set;
@@ -74,7 +75,29 @@ class MockGo(BaseHTTPRequestHandler):
         authorization = self.headers.get("authorization", "")
         return authorization[len("Bearer "):] if authorization.startswith("Bearer ") else self.headers.get("x-api-key")
 
+    def _log(self, body):
+        system = body.get("system") or ""
+        if not isinstance(system, str):
+            system = "\n".join(block.get("text", "") for block in system)
+        with open(LOG_PATH, "a", encoding="utf-8") as log_file:
+            log_file.write(json.dumps({
+                "method": self.command,
+                "path": self.path.split("?")[0],
+                "headers": {name.lower(): value for name, value in self.headers.items()},
+                "model": body.get("model"),
+                "system": system,
+                "messages": [{"role": message.get("role"), "text": text_of(message.get("content"))} for message in body.get("messages", [])],
+                "tools": [tool.get("name") for tool in body.get("tools") or []],
+            }) + "\n")
+
+    def do_HEAD(self):
+        self._log({})
+        self.send_response(200)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
     def do_GET(self):
+        self._log({})
         if self.path.split("?")[0] != "/v1/models":
             return self._json(404, {"error": "no such path"})
         if self._key_given() not in (None, KEY):
@@ -85,19 +108,8 @@ class MockGo(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
         path = self.path.split("?")[0]
-        system = body.get("system") or ""
-        if not isinstance(system, str):
-            system = "\n".join(block.get("text", "") for block in system)
         messages = body.get("messages", [])
-        with open(LOG_PATH, "a", encoding="utf-8") as log_file:
-            log_file.write(json.dumps({
-                "path": path,
-                "headers": {name.lower(): value for name, value in self.headers.items()},
-                "model": body.get("model"),
-                "system": system,
-                "messages": [{"role": message.get("role"), "text": text_of(message.get("content"))} for message in messages],
-                "tools": [tool.get("name") for tool in body.get("tools") or []],
-            }) + "\n")
+        self._log(body)
         if path not in ("/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens"):
             return self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": path}})
         if self._key_given() != KEY:

@@ -92,8 +92,10 @@ Secrets and personal settings live **outside the repo** in `~/.config/claude-go/
 | `CLAUDE_GO_CONFIG_DIR` | `~/.claude-go` | Claude Code state for claude-go sessions |
 | `CLAUDE_GO_CUSTOM_HEADERS` | unset | extra request headers for Go, one `name: value` per line |
 
-The file is sourced, so every variable in it reaches Claude Code's environment, and with it
-every command a session runs, except `OPENCODE_GO_API_KEY`. Keep other secrets out of it.
+The file is sourced, but no variable in it reaches Claude Code's environment, or the commands
+a session runs, as it is: `claude-go` passes each setting above in the form Claude Code reads
+(see [How it works](#how-it-works)), and the key only through `apiKeyHelper`. Any other
+variable you set there, exported or not, stays out of the session.
 
 `claude-go` checks each tier that is set, and a `--model` that differs from the default,
 against a table of Go's model list (`~/.local/state/claude-go/models.tsv`). It refuses a
@@ -154,10 +156,11 @@ and `CLAUDE_GO_BIN_DIR` the links.
 - `ANTHROPIC_BASE_URL` set to `$OPENCODE_GO_BASE/anthropic`. The key reaches Claude Code
   through `apiKeyHelper` in `config/claude-settings.json`: Claude Code runs
   `lib/go-key.sh`, which reads `OPENCODE_GO_API_KEY` from the env file and prints it.
-  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENCODE_GO_API_KEY` and the Bedrock,
-  Vertex and Foundry switches are unset, so an Anthropic token in your shell is never sent to
-  Go, and the Go key is not in the environment Claude Code passes to every command the model
-  runs;
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
+  `OPENCODE_GO_API_KEY`, the 0.1.0 proxy's `LITELLM_MASTER_KEY` and the Bedrock, Vertex and
+  Foundry switches are unset, so an Anthropic token in your shell is never sent to Go, and
+  neither the Go key nor the old proxy's key is in the environment Claude Code passes to every
+  command the model runs. The sandbox also denies those keys and tokens to commands;
 - `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` mapped to Go models;
 - your own `ANTHROPIC_CUSTOM_HEADERS` **not** passed on. It is meant for Anthropic and often
   carries a gateway token. Headers meant for Go go in `CLAUDE_GO_CUSTOM_HEADERS`;
@@ -260,8 +263,9 @@ when `python3` is missing.
 - **What the sandbox hides.** The key file (read), and writes to `~/.claude`, claude-go's
   Claude Code config dir, the key file and this checkout's `bin`, `lib`, `config` and
   `claude`. Because `lib/` is protected, a session cannot change `lib/go-key.sh`.
-- **What else reaches Go.** Only the Go key: an `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`
-  or `ANTHROPIC_CUSTOM_HEADERS` in your shell is dropped before Claude Code starts.
+- **What else reaches Go.** Only the Go key: an `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_CUSTOM_HEADERS` in your shell is dropped before
+  Claude Code starts.
 
 ## Maintenance
 
@@ -314,8 +318,8 @@ The `hermetic` tier needs only bash, curl, git and python3:
 The `claude` tier adds Claude Code (and bubblewrap and socat on Linux), and runs the real
 Claude Code through `bin/claude-go` against the mock Go:
 
-- `test/direct.sh` checks what reaches Go: the path, the Go key and no Anthropic token, the
-  headers and the models, and that a command the session runs does not see the key.
+- `test/direct.sh` checks what reaches Go, on every request whatever its method: the path,
+  the Go key and no Anthropic token, the headers and the models, and that a command the session runs does not see the key.
 - `test/settings.sh` checks the guardrails, which also catches a Claude Code upgrade that
   renames a setting. Run it after any change to `config/claude-settings.json` and after
   upgrading Claude Code. `test/bypass.sh` does the same for bypass mode and the `dontAsk`

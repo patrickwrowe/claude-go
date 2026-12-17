@@ -51,9 +51,9 @@ chmod +x "$work/bin/claude"
 go_key="sk-go-launcher-test-$$"
 base="http://127.0.0.1:$PORT"
 env_file="$work/config/claude-go/env"
-# Written as a person might: a comment, export, an indented line, and the
-# proxy key an older install wrote. The file is sourced.
-printf '# claude-go test config\nOPENCODE_GO_API_KEY=%s\nLITELLM_MASTER_KEY=sk-old-proxy-key\nexport CLAUDE_GO_CONFIG_DIR=%s\n  CLAUDE_GO_COMPACT_WINDOW=120000\n' \
+# Written as a person might: a comment, export, an indented line, the proxy key
+# an older install wrote, and secrets of the user's own. The file is sourced.
+printf '# claude-go test config\nOPENCODE_GO_API_KEY=%s\nLITELLM_MASTER_KEY=sk-old-proxy-key\nexport CLAUDE_GO_CONFIG_DIR=%s\n  CLAUDE_GO_COMPACT_WINDOW=120000\nSOME_SECRET=some-secret-canary\nexport OTHER_SECRET=other-secret-canary\n' \
   "$go_key" "$work/home/.claude-go" >"$env_file"
 chmod 600 "$env_file"
 cp "$here/test/fixtures/go-models.json" "$work/models.json"
@@ -87,19 +87,32 @@ no_claude_env() { ! grep -q "^$1=" "$work/home/claude.env"; }
 
 echo "== what claude receives"
 out="$(run env ANTHROPIC_AUTH_TOKEN=anthropic-token ANTHROPIC_API_KEY=anthropic-key OPENCODE_GO_API_KEY=inherited \
+  CLAUDE_CODE_OAUTH_TOKEN=oauth-token LITELLM_MASTER_KEY=inherited-proxy-key \
   CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 "$here/bin/claude-go" -p hi 2>&1)"
 check "claude gets the arguments unchanged" grep -qF 'claude args: [-p][hi]' <<<"$out"
 check "ANTHROPIC_BASE_URL is Go's Anthropic endpoint" claude_env "ANTHROPIC_BASE_URL=$base/anthropic"
-for name in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENCODE_GO_API_KEY CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
+for name in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENCODE_GO_API_KEY CLAUDE_CODE_OAUTH_TOKEN LITELLM_MASTER_KEY \
+            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
   check "an inherited $name is not passed on" no_claude_env "$name"
 done
 check "the Go key is nowhere in claude's environment" eval '! grep -qF "$go_key" "$work/home/claude.env"'
+check "the env file's other variables, exported there or not, are not passed on" \
+  eval '! grep -qE "sk-old-proxy-key|some-secret-canary|other-secret-canary" "$work/home/claude.env"'
 check "the default tiers are glm-5.3, glm-5.3, kimi-k3.1-pro and hy4-flash" eval 'claude_env ANTHROPIC_MODEL=glm-5.3 && claude_env ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.3 \
   && claude_env ANTHROPIC_DEFAULT_SONNET_MODEL=kimi-k3.1-pro && claude_env ANTHROPIC_DEFAULT_HAIKU_MODEL=hy4-flash'
 check "the compact window from the env file is passed on" claude_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=120000
 check "CLAUDE_GO=1, and the compatibility settings" eval 'claude_env CLAUDE_GO=1 && claude_env CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 && claude_env CLAUDE_CODE_ATTRIBUTION_HEADER=0'
 check "Claude Code's config dir is claude-go's own" claude_env "CLAUDE_CONFIG_DIR=$work/home/.claude-go"
 check "no session header and no CLAUDE_GO_SESSION" eval 'no_claude_env ANTHROPIC_CUSTOM_HEADERS && no_claude_env CLAUDE_GO_SESSION'
+# Every setting of config/env.example, set in the env file, reaches claude in the form claude-go gives it.
+printf 'OPENCODE_GO_API_KEY=%s\nOPENCODE_GO_BASE=%s/\nCLAUDE_GO_MODEL=kimi-k3.1-pro\nCLAUDE_GO_OPUS_MODEL=glm-5.4\nCLAUDE_GO_SONNET_MODEL=minimax-m3\nCLAUDE_GO_HAIKU_MODEL=qwen3.8-flash\nCLAUDE_GO_SUBAGENT_MODEL=glm-5.3\nCLAUDE_GO_COMPACT_WINDOW=90000\nCLAUDE_GO_CONFIG_DIR=%s\nCLAUDE_GO_CUSTOM_HEADERS="x-for-go: 2"\n' \
+  "$go_key" "$base" "$work/home/.claude-go-alt" >"$work/all-settings.env"; chmod 600 "$work/all-settings.env"
+run env -u OPENCODE_GO_BASE CLAUDE_GO_ENV_FILE="$work/all-settings.env" "$here/bin/claude-go" -p hi >/dev/null 2>&1
+check "every setting the env file documents reaches claude" eval 'claude_env "ANTHROPIC_BASE_URL=$base/anthropic" && claude_env ANTHROPIC_MODEL=kimi-k3.1-pro \
+  && claude_env ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.4 && claude_env ANTHROPIC_DEFAULT_SONNET_MODEL=minimax-m3 \
+  && claude_env ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3.8-flash && claude_env CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3 \
+  && claude_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=90000 && claude_env "CLAUDE_CONFIG_DIR=$work/home/.claude-go-alt" \
+  && claude_env "ANTHROPIC_CUSTOM_HEADERS=x-for-go: 2"'
 out="$(run env "ANTHROPIC_CUSTOM_HEADERS=x-corp-gateway-token: CORP-SECRET" "$here/bin/claude-go" -p hi 2>&1)"
 check "an inherited ANTHROPIC_CUSTOM_HEADERS is dropped, with a notice" \
   eval '! grep -q CORP-SECRET "$work/home/claude.env" && grep -q "not sending ANTHROPIC_CUSTOM_HEADERS" <<<"$out"'
@@ -125,10 +138,10 @@ helper="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["apiK
 check "apiKeyHelper runs lib/go-key.sh on the env file (got: $helper)" test "$helper" = "'$here/lib/go-key.sh' '$env_file'"
 check "apiKeyHelper, run by /bin/sh as Claude Code does, prints the key and nothing else" \
   eval '[[ $(env -u OPENCODE_GO_API_KEY /bin/sh -c "$helper" | od -An -c | tr -d " \n") == $(printf "%s" "$go_key" | od -An -c | tr -d " \n") ]]'
-check "the sandbox denies OPENCODE_GO_API_KEY and ANTHROPIC_AUTH_TOKEN to commands" python3 -c '
+check "the sandbox denies the Go key, Anthropic tokens and the old proxy key to commands" python3 -c '
 import json, sys
 names = {entry["name"] for entry in json.load(open(sys.argv[1]))["sandbox"]["credentials"]["envVars"] if entry["mode"] == "deny"}
-sys.exit(names != {"OPENCODE_GO_API_KEY", "ANTHROPIC_AUTH_TOKEN"})' "$settings"
+sys.exit(names != {"OPENCODE_GO_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "LITELLM_MASTER_KEY"})' "$settings"
 check "claude gets claude-go's plugins via --plugin-dir" eval '[[ -f $(tail -1 "$work/home/claude-plugin-dirs")/claude-go/skills/claude-go/SKILL.md ]]'
 printf "echo noise\necho more noise >&2\nOPENCODE_GO_API_KEY='a b\$c\"d'\n" >"$work/noisy.env"
 out="$(OPENCODE_GO_API_KEY=inherited "$here/lib/go-key.sh" "$work/noisy.env" 2>/dev/null)"
@@ -137,9 +150,26 @@ printf 'CLAUDE_GO_MODEL=glm-5.3\n' >"$work/keyless.env"
 out="$(OPENCODE_GO_API_KEY=inherited "$here/lib/go-key.sh" "$work/keyless.env" 2>"$work/err")"; rc=$?
 check "with no key in the env file it prints nothing, fails and says why (an inherited key does not count)" \
   eval '[[ $rc != 0 && -z $out ]] && grep -q "OPENCODE_GO_API_KEY missing from $work/keyless.env" "$work/err"'
+out="$("$here/lib/go-key.sh" "$work/no-such.env" 2>"$work/err")"; rc=$?
+check "with no env file it prints nothing, fails and names the file" eval '[[ $rc != 0 && -z $out ]] && grep -q "$work/no-such.env" "$work/err"'
+printf 'OPENCODE_GO_API_KEY=%s\r\n' "$go_key" >"$work/crlf.env"
+check "a key on a line ending in CR LF comes out without the CR" eval '[[ $("$here/lib/go-key.sh" "$work/crlf.env") == "$go_key" ]]'
+printf 'OPENCODE_GO_API_KEY=%s\nif then\n' "$go_key" >"$work/broken.env"
+out="$("$here/lib/go-key.sh" "$work/broken.env" 2>"$work/err")"; rc=$?
+check "an env file sh cannot parse: it prints nothing, fails and says why" eval '[[ $rc != 0 && -z $out ]] && grep -q "missing from $work/broken.env" "$work/err"'
+printf 'echo FROM_BASH_ENV\n' >"$work/bash-env.sh"
+check "the helper prints only the key with BASH_ENV set" eval '[[ $(BASH_ENV="$work/bash-env.sh" /bin/sh -c "$helper") == "$go_key" ]]'
 mkdir -p "$work/it's"; cp "$env_file" "$work/it's/env"
 refused "an env file path with ' is refused (it would break apiKeyHelper's quoting)" "cannot put a path containing" \
   env CLAUDE_GO_ENV_FILE="$work/it's/env" "$here/bin/claude-go" -p hi
+
+curl -s -o /dev/null -I "$base/anthropic/api/hello"; : >"$work/mock.jsonl"
+check "the mock answers HEAD with 200" eval '[[ $(curl -s -o /dev/null -w "%{http_code}" -I "$base/anthropic/api/hello") == 200 ]]'
+curl -s -o /dev/null "$base/anthropic/v1/models?limit=1000"
+check "...and logs every request, whatever its method" python3 -c '
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+sys.exit([(row["method"], row["path"]) for row in rows] != [("HEAD", "/anthropic/api/hello"), ("GET", "/anthropic/v1/models")])' "$work/mock.jsonl"
 
 echo "== refusals"
 for flag in --bare --safe-mode; do
