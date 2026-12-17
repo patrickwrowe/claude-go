@@ -131,9 +131,9 @@ cmd_doctor() {
   while read -r item; do
     [[ -n $item ]] && warn "\"$item\" in ~/.claude/settings.json does not apply to claude-go; copy what you need to $cfg/settings.json"
   done <<<"$missing"
-  # Files that the LiteLLM proxy of claude-go 0.2.0 and earlier left in the state directory.
+  # Files that the LiteLLM proxy of claude-go 0.1.0 left in the state directory.
   local leftovers="" f
-  for f in proxy.pid litellm-installed-by-claude-go; do
+  for f in proxy.pid proxy.log litellm-installed-by-claude-go; do
     [[ -e $CG_STATE_HOME/$f ]] && leftovers+=" $CG_STATE_HOME/$f"
   done
   [[ -z $leftovers ]] || warn "claude-go no longer uses LiteLLM. Delete$leftovers, stop any LiteLLM proxy still running, and remove LiteLLM with: uv tool uninstall litellm"
