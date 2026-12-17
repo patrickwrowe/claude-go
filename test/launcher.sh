@@ -87,11 +87,11 @@ no_claude_env() { ! grep -q "^$1=" "$work/home/claude.env"; }
 
 echo "== what claude receives"
 out="$(run env ANTHROPIC_AUTH_TOKEN=anthropic-token ANTHROPIC_API_KEY=anthropic-key OPENCODE_GO_API_KEY=inherited \
-  CLAUDE_CODE_OAUTH_TOKEN=oauth-token LITELLM_MASTER_KEY=inherited-proxy-key \
+  CLAUDE_CODE_OAUTH_TOKEN=oauth-token CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=9 LITELLM_MASTER_KEY=inherited-proxy-key \
   CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 "$here/bin/claude-go" -p hi 2>&1)"
 check "claude gets the arguments unchanged" grep -qF 'claude args: [-p][hi]' <<<"$out"
 check "ANTHROPIC_BASE_URL is Go's Anthropic endpoint" claude_env "ANTHROPIC_BASE_URL=$base/anthropic"
-for name in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENCODE_GO_API_KEY CLAUDE_CODE_OAUTH_TOKEN LITELLM_MASTER_KEY \
+for name in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENCODE_GO_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR LITELLM_MASTER_KEY \
             CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
   check "an inherited $name is not passed on" no_claude_env "$name"
 done

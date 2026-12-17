@@ -12,7 +12,7 @@ set -uo pipefail
 # Index of the first request of the last turn that carried this text, or "none".
 first_seen() { python3 -c '
 import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1])]
+rows = [row for row in map(json.loads, open(sys.argv[1])) if row["method"] == "POST"]
 print(next((i for i, r in enumerate(rows) if sys.argv[2] in json.dumps(r, ensure_ascii=False)), "none"))' "$log" "$1"; }
 at_start() { [[ $(first_seen "$1") == 0 ]]; }
 

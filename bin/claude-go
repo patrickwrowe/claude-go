@@ -125,7 +125,7 @@ export ANTHROPIC_BASE_URL="$OPENCODE_GO_BASE/anthropic"
 # Anthropic token must never be sent to Go, and Claude Code hands its
 # environment to every command the model runs, so the Go key, and the key of
 # the LiteLLM proxy that older installs ran, stay out of it.
-unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENCODE_GO_API_KEY LITELLM_MASTER_KEY \
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR OPENCODE_GO_API_KEY LITELLM_MASTER_KEY \
   CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
 
 # --- model tiers (Claude Code's opus/sonnet/haiku aliases map onto Go models) ---

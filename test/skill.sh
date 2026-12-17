@@ -12,7 +12,7 @@ set -uo pipefail
 # Did the first request of the last turn carry this text?
 first_request_has() { python3 -c '
 import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1])]
+rows = [row for row in map(json.loads, open(sys.argv[1])) if row["method"] == "POST"]
 sys.exit(0 if rows and sys.argv[2] in json.dumps(rows[0], ensure_ascii=False) else 1)' "$log" "$1"; }
 skill="$here/claude/plugins/claude-go/skills/claude-go/SKILL.md"
 listed="- claude-go:claude-go"
