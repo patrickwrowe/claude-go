@@ -154,9 +154,10 @@ out="$("$here/lib/go-key.sh" "$work/no-such.env" 2>"$work/err")"; rc=$?
 check "with no env file it prints nothing, fails and names the file" eval '[[ $rc != 0 && -z $out ]] && grep -q "$work/no-such.env" "$work/err"'
 printf 'OPENCODE_GO_API_KEY=%s\r\n' "$go_key" >"$work/crlf.env"
 check "a key on a line ending in CR LF comes out without the CR" eval '[[ $("$here/lib/go-key.sh" "$work/crlf.env") == "$go_key" ]]'
-printf 'OPENCODE_GO_API_KEY=%s\nif then\n' "$go_key" >"$work/broken.env"
+# The syntax error comes first: a sh that reads on after one (bash as sh on macOS) keeps a key set before it.
+printf 'if then\nOPENCODE_GO_API_KEY=%s\n' "$go_key" >"$work/broken.env"
 out="$("$here/lib/go-key.sh" "$work/broken.env" 2>"$work/err")"; rc=$?
-check "an env file sh cannot parse: it prints nothing, fails and says why" eval '[[ $rc != 0 && -z $out ]] && grep -q "missing from $work/broken.env" "$work/err"'
+check "an env file with a syntax error before the key: it prints nothing, fails and says why" eval '[[ $rc != 0 && -z $out ]] && grep -q "missing from $work/broken.env" "$work/err"'
 printf 'echo FROM_BASH_ENV\n' >"$work/bash-env.sh"
 check "the helper prints only the key with BASH_ENV set" eval '[[ $(BASH_ENV="$work/bash-env.sh" /bin/sh -c "$helper") == "$go_key" ]]'
 mkdir -p "$work/it's"; cp "$env_file" "$work/it's/env"

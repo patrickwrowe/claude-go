@@ -12,8 +12,8 @@ if [ ! -f "$env_file" ]; then
   exit 1
 fi
 unset OPENCODE_GO_API_KEY
-# In a subshell, so that an env file sh cannot parse ends only that, and the
-# key counts as missing.
+# In a subshell, so that a syntax error in the env file, which ends a POSIX sh,
+# ends only that, and a key not yet set counts as missing.
 # shellcheck disable=SC1090
 key="$(. "$env_file" >/dev/null 2>&1; printf '%s' "${OPENCODE_GO_API_KEY:-}")"
 carriage_return="$(printf '\r')"
