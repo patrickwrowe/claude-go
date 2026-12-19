@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# PreToolUse hook for Bash: runs guard.py with python3. Without python3, fail
-# closed: every Bash command goes to a person, because unchecked is not the
-# same as safe.
+# PreToolUse hook for Bash: runs guard.py with python3. Without python3 it
+# fails closed: every Bash command goes to a person.
 here="$(cd "$(dirname "$0")" && pwd)"
 py="$(command -v python3 || true)"
 if [[ -z $py ]]; then

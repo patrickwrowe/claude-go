@@ -2,10 +2,10 @@
 # A real Claude Code, started by bin/claude-go, talks to OpenCode Go directly:
 # test/mock_go.py stands in for Go at OPENCODE_GO_BASE. Checks what reaches it:
 # the path, the key (the Go key from the env file, sent by apiKeyHelper, and
-# never an inherited Anthropic token, on a POST or a GET or HEAD), the model of the tier or of --model, and
-# the headers (CLAUDE_GO_CUSTOM_HEADERS, but not an inherited
-# ANTHROPIC_CUSTOM_HEADERS). Then that a command the session runs does not get
-# the key in its environment. Needs `claude` and python3; see
+# never an inherited Anthropic token, on a POST or a GET or HEAD), the model
+# of the tier or of --model, and the headers (CLAUDE_GO_CUSTOM_HEADERS, but not
+# an inherited ANTHROPIC_CUSTOM_HEADERS). Then that a command the session runs
+# does not get the key in its environment. Needs `claude` and python3; see
 # test/claude_harness.sh.
 #
 # Usage: test/direct.sh
