@@ -227,7 +227,7 @@ cmd_gastown() {
 #    --dangerously-skip-permissions. dontAsk never waits on a prompt (so an
 #    unattended agent can't hang) and denies anything not allowed in
 #    ~/.claude-go/settings.json "permissions.allow", apart from Claude Code's
-#    own read-only commands such as ls -- list what polecats need there,
+#    own read-only commands such as ls. List what polecats need there,
 #    e.g. ["Edit", "Bash(git commit:*)", "Bash(npm test:*)"].
 {
   "version": 1,
