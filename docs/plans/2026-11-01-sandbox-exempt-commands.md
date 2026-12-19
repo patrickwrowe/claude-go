@@ -6,7 +6,7 @@ scheduler, and wrote one file to two paths. This note records the two changes th
 ## Commands that cannot work sandboxed
 
 Cause: `config/claude-settings.json` sets `sandbox.allowUnsandboxedCommands: false` (strict
-mode), and under strict mode Claude Code **ignores** a project's `sandbox.excludedCommands`
+mode), and under strict mode Claude Code ignores a project's `sandbox.excludedCommands`
 (its own message: "excludedCommands restricted to trusted settings tiers"). A
 `.claude/settings.json` in the project, or in a template the project was made from, does not
 help.
@@ -32,7 +32,7 @@ command must run without `cd`, `$(...)` or a file redirect).
 
 Test: `test/skill.sh` (the whole text reaches the model).
 
-## Found on the way
+## `cp` with flags always asks
 
 Claude Code asks for every `cp` with flags ("cp with flags requires manual approval to ensure
 path safety"), whatever the allow rules say, so a `dontAsk` run cannot copy a directory with

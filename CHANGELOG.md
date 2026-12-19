@@ -3,11 +3,13 @@
 Every release of claude-go, newest first, in the form of
 [Keep a Changelog 1.1](https://keepachangelog.com/en/1.1.0/).
 
-The one version is the `VERSION` file. Both plugin manifests repeat it, and `test/release.sh`
-holds them and this file's newest release equal.
-A release needs a person: on the commit on `main` that bumps it, `gh workflow run ci.yml --ref main`
-starts CI by hand, and when that run passes, `.github/workflows/release.yml` tags the commit
-`v<version>` and publishes that version's section below as the release notes.
+The version is stated once, in the `VERSION` file. Both plugin manifests repeat it, and
+`test/release.sh` checks that they and this file's newest release match it.
+
+A person starts each release. On the commit on `main` that changes the version, run
+`gh workflow run ci.yml --ref main` to start CI by hand. When that run passes,
+`.github/workflows/release.yml` tags the commit `v<version>` and publishes that version's section
+below as the release notes.
 
 ## [Unreleased]
 
@@ -16,61 +18,70 @@ starts CI by hand, and when that run passes, `.github/workflows/release.yml` tag
 The first tagged release. 0.1.0 was the untagged state of `main` up to 2026-11-01. This
 section lists what changed between the two.
 
-Upgrading from 0.1.0: stop the proxy with 0.1.0's `claude-go-ctl stop`, then `git pull --ff-only`
-in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull deletes), then
-`claude-go-ctl doctor`. Doctor warns about the files the proxy left in
-`~/.local/state/claude-go`. `uv tool uninstall litellm` removes the old LiteLLM.
+Upgrading from 0.1.0: stop the proxy with 0.1.0's `claude-go-ctl stop`, then run
+`git pull --ff-only` in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the
+pull deletes), then run `claude-go-ctl doctor`. Doctor warns about the files the proxy left in
+`~/.local/state/claude-go` and names each one. If you pulled before you stopped the proxy,
+first stop the process whose id 0.1.0 wrote to `~/.local/state/claude-go/proxy.pid`. Then
+delete the files, and remove the old LiteLLM with `uv tool uninstall litellm`.
 
 ### Changed
 
 - Claude Code talks to Go's Anthropic Messages endpoint, `$OPENCODE_GO_BASE/anthropic`, with
   no local proxy in between. Go translates for a model that speaks another API.
-- The Go key reaches Claude Code through its `apiKeyHelper` setting: `lib/go-key.sh`, a POSIX
-  sh script, reads it from `~/.config/claude-go/env` and prints it, without a trailing carriage
-  return. The key is not in the environment of Claude Code or of the commands a session runs.
-  It is read only from the env file: an `OPENCODE_GO_API_KEY` exported in your shell is
-  ignored. An inherited `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
-  `CLAUDE_CODE_OAUTH_TOKEN` is unset, so it is never sent to Go, and the sandbox denies
-  `CLAUDE_CODE_OAUTH_TOKEN` to commands.
-- The env file's variables reach Claude Code only as the settings `claude-go` makes of them.
-  Any other variable set there, exported or not, stays out of Claude Code's environment and
-  out of the commands a session runs.
+- Claude Code gets the Go key through its `apiKeyHelper` setting, which runs `lib/go-key.sh`
+  to read it from the env file, `~/.config/claude-go/env`. That keeps it out of the environment
+  of Claude Code and of the commands a session runs. Put the key in that file, because an
+  `OPENCODE_GO_API_KEY` exported in your shell is ignored.
+- `claude-go` unsets an inherited `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
+  `CLAUDE_CODE_OAUTH_TOKEN`, so it is never sent to Go. The sandbox denies
+  `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENCODE_GO_API_KEY` and
+  `LITELLM_MASTER_KEY` to the commands a session runs.
+- A variable set in the env file, exported or not, no longer reaches Claude Code's environment
+  or the commands a session runs. `claude-go` reads its `CLAUDE_GO_*` settings and
+  `OPENCODE_GO_BASE` from the file and exports the variables Claude Code reads, such as
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL`. To give a session a variable of your own, export
+  it in your shell before you start `claude-go`.
 - The upstream is `https://opencode.ai/inference/go`, the base URL Go documents. An
   `OPENCODE_GO_BASE` set to the old `https://opencode.ai/zen/go` is refused: delete the line
   from `~/.config/claude-go/env`.
 - Models are checked against a table built from Go's live, public model list
-  (`~/.local/state/claude-go/models.tsv`), not a catalog committed in the repo. `claude-go`
-  refreshes it when a model is missing from it or the table is more than a day old, and
-  `claude-go-ctl models` and `doctor` refresh it every time. A failed refresh keeps the old
-  table and says so. A model Go marks as training on requests, or as free tier, or whose
-  entry does not say whether it trains on requests, is disabled and cannot be enabled. A
-  model whose id is not made of `A-Za-z0-9._:/@+-` is left out of the table.
-- The default tiers are `glm-5.3` for the default model and `opus`, `kimi-k3.1-pro` for
-  `sonnet` and `hy4-flash` for `haiku`. 0.1.0's `opus` tier, `kimi-k2.7-code`, has been
-  retired by Go.
-- `claude-go-ctl test` sends its requests straight to Go. With no models it tests the models
-  your tiers use, each once, and it reports `OK` only when Go answers with the model asked for.
-  It refuses a model the table disables or does not list, with the launcher's reason, and
-  sends no request for it. A `FAIL` line carries Go's error text.
+  (`~/.local/state/claude-go/models.tsv`), which replaces the catalog committed in the repo.
+  `claude-go` refreshes the table when a model is missing from it or the table is more than a
+  day old, and `claude-go-ctl models` and `doctor` refresh it every time. A failed refresh keeps
+  the old table and says so.
+- A model that Go marks as training on requests or as free tier, or whose entry does not say
+  whether it trains on requests, is disabled and cannot be enabled. `claude-go` refuses to
+  start while a tier names a disabled model, so set that tier to an enabled one.
+- By default, a session's model and the `opus` tier are both `glm-5.3`, the `sonnet` tier is
+  `kimi-k3.1-pro` and the `haiku` tier is `hy4-flash`. Go has retired `kimi-k2.7-code`, which
+  was 0.1.0's `opus` tier.
+- `claude-go-ctl test` sends its requests straight to Go. With no model named, it tests the
+  models your tiers use, each once, and it reports `OK` only when Go answers with the model
+  asked for. It refuses a model the table disables or does not list, with the reason
+  `claude-go` gives for refusing it, and sends no request for it. A `FAIL` line carries Go's
+  error text.
 - `claude-go-ctl models` needs no env file and no key, and marks disabled models `[disabled]`.
-- `claude-go-ctl env` prints the settings the env file sets, indented or after `export` too,
-  then the upstream, where it used to print the template's comment lines too. It prints no
-  line that names a key.
+- `claude-go-ctl env` prints each line of the env file that sets a variable, including an
+  indented line and one that begins with `export`, and then the upstream. It no longer prints
+  the template's comment lines, and it prints no line that names a key.
 - `claude-go-ctl update` runs `git pull --ff-only`, then the pulled `claude-go-ctl doctor`.
 - `claude-go-ctl doctor` checks `python3`, sends the key to Go's model list to check it,
   refreshes the model table and checks every tier against it. An empty key and the old base
   URL are failed checks, and doctor still prints its summary.
 - `install.sh` needs `python3` and Claude Code, and stops without them. It no longer installs
   uv or LiteLLM. It ends by saying when doctor found problems, instead of "Done", and when its
-  bin directory is not on PATH it gives the `export PATH=...` line as the first step.
+  bin directory is not on PATH, the `export PATH=...` line is the first of the next steps it
+  prints.
 - `uninstall.sh --purge` deletes the model table's directory, `~/.local/state/claude-go`, along
   with the config and Claude Code dirs.
-- The destructive-command guard runs with `python3` only. Without it, every Bash command goes
-  to a person.
+- The destructive-command guard runs only with `python3`. Without `python3`, a person must
+  approve every Bash command.
 - The commit and pull request attribution no longer says "not a Claude model": Go serves
   Claude models too.
-- The mandatory skill tells the model to report a sandbox-like error with its exact text,
-  where it used to say that such an error is always the sandbox.
+- The claude-go skill, which is put in front of the model in every session, tells the model to
+  report a sandbox-like error with its exact text. It used to say that such an error is always
+  the sandbox.
 
 ### Added
 
@@ -79,15 +90,17 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
   `default`). It refuses `--model best` and `--model fable`, which the tiers do not map.
 - `claude-go` refuses a clone, env file or Claude Code config dir whose path contains `"`, `\`,
   `|`, `&` or `'`, which would break the settings it passes to Claude Code.
-- `claude-go-ctl doctor` fails on Linux when bubblewrap cannot build a sandbox (Ubuntu 23.10 and
-  later restrict it through AppArmor), so that Claude Code would run Bash unsandboxed. It names
-  both remedies. It warns about files left by 0.1.0's LiteLLM proxy, and `uninstall.sh` gives
-  the same warning before it removes anything.
+- `claude-go-ctl doctor` fails on Linux when bubblewrap cannot build a sandbox, in which case
+  Claude Code would run Bash unsandboxed. Ubuntu 23.10 and later restrict bubblewrap through
+  AppArmor, and doctor names the two remedies, which are to install an AppArmor profile for
+  bubblewrap or to set `kernel.apparmor_restrict_unprivileged_userns=0`.
+- `claude-go-ctl doctor` warns about files left by 0.1.0's LiteLLM proxy, and `uninstall.sh`
+  gives the same warning before it removes anything.
 - `uninstall.sh --help`, and an error for an unknown argument.
 - `pixi.toml` and `pixi.lock` for the tools the checks use, `test/all.sh` to run the tests by
-  tier (`hermetic` and `claude`), and `test/release.sh`, which holds the version, the default
-  tiers and the models the examples name equal to their sources, and checks that every test
-  is in a tier.
+  tier (`hermetic` and `claude`), and `test/release.sh`, which checks that the version, the
+  default tiers and the models the examples name match their sources, and that every test is
+  in a tier.
 - CI on Ubuntu 24.04 and macOS 15 for every pull request and push to `main`, and a release
   workflow that tags a version when a person starts CI on `main` by hand.
 - `pixi run lint` fails on a GNU-only `\|` or `\+` in a grep or sed pattern.
@@ -101,9 +114,10 @@ in your clone (0.1.0's `claude-go-ctl update` expects the LiteLLM files the pull
 - `claude-go --once` and `--no-once`. `--once` is passed to `claude` like any other argument.
 - `claude-go-ctl start`, `stop`, `restart`, `status`, `logs`, `regen` and `sync-models`.
 - The settings `CLAUDE_GO_PORT`, `CLAUDE_GO_STOP_ON_EXIT` and `LITELLM_MASTER_KEY`. An env file
-  that still sets them works; claude-go ignores them. `claude-go` unsets an inherited
-  `LITELLM_MASTER_KEY`, and the sandbox denies it to commands, since a proxy left running
-  still spends the Go key with it.
+  that still sets them works, because claude-go ignores them, and you can delete those lines.
+  While a 0.1.0 proxy is still running, a request that carries `LITELLM_MASTER_KEY` is
+  forwarded to Go and charged to the Go key. `claude-go` therefore unsets an inherited
+  `LITELLM_MASTER_KEY`, and the sandbox denies it to commands.
 - `install.sh --litellm-only`.
 - The `x-opencode-session` header on session requests. `claude-go-ctl test` still sends one.
 
