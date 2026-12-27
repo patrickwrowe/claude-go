@@ -187,7 +187,7 @@ and `CLAUDE_GO_BIN_DIR` the links.
 - `CLAUDE_CONFIG_DIR` set to `~/.claude-go` (or `CLAUDE_GO_CONFIG_DIR`), and `CLAUDE_GO=1`
   for statuslines and hooks;
 - commit and PR attribution that names claude-go and the Go model the session started on
-  (`Generated-by: claude-go 0.2.0 (Claude Code on OpenCode Go; session started on glm-5.3)`).
+  (`Generated-by: claude-go 0.2.1 (Claude Code on OpenCode Go; session started on glm-5.3)`).
   Claude Code's default, `Co-Authored-By: Claude Code <noreply@anthropic.com>`, would send
   anyone tracing a bad change to the wrong model.
 

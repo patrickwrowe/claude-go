@@ -13,6 +13,8 @@ below as the release notes.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
 ### Changed
 
 - Inside a session, `/model` lists the models that the model table enables, each with its Go
