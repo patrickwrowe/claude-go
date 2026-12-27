@@ -49,12 +49,22 @@ cg_models_due() {
   [[ ! -f $CG_MODELS_FILE || -n $(find "$CG_MODELS_FILE" -mtime +0) ]]
 }
 
-# Prints why model $1 cannot be used, from the model table, or nothing when it
-# can. A "[1m]"-style suffix is dropped. A tier setting may name another tier,
-# but not opusplan or default: those are for --model. Call only when the table exists.
+# Prints why model $1, the value of setting $2, cannot be used, from the model
+# table, or nothing when it can. A "[1m]"-style suffix is dropped. opus, sonnet
+# and haiku resolve through the three tier settings, so they are accepted
+# anywhere but in those: Claude Code sends a tier's value to Go as it is, and Go
+# has no model of that name. opusplan and default are for --model. Call only
+# when the table exists.
 cg_model_reason() {
   local id="${1%%\[*}" mid enabled note
-  case "$id" in opus|sonnet|haiku) return 0 ;; esac
+  case "$id" in
+    opus|sonnet|haiku)
+      case "${2:-}" in
+        CLAUDE_GO_OPUS_MODEL|CLAUDE_GO_SONNET_MODEL|CLAUDE_GO_HAIKU_MODEL)
+          echo "names a tier, and a tier must name a model; see: claude-go-ctl models" ;;
+      esac
+      return 0 ;;
+  esac
   while IFS=$'\t' read -r mid enabled note; do
     [[ $mid == "$id" ]] || continue
     [[ $enabled == yes ]] || echo "is listed by OpenCode Go but disabled in claude-go: $note"
@@ -132,7 +142,21 @@ cg_claude_settings() {
   done
   [[ $model =~ ^[A-Za-z0-9._:/@+-]+$ ]] || model="unknown"
   sed -e "s|@CG_REPO@|$repo|g" -e "s|@CG_ENV_FILE@|$CG_ENV_FILE|g" -e "s|@CLAUDE_CONFIG_DIR@|$cfg|g" \
-      -e "s|@CG_VERSION@|$version|g" -e "s|@CG_MODEL@|$model|g" "$f"
+      -e "s|@CG_VERSION@|$version|g" -e "s|@CG_MODEL@|$model|g" "$f" |
+    if [[ -f $CG_MODELS_FILE ]]; then
+      # /model inside the session offers and accepts the models the table enables,
+      # and the session's own, which the launcher has checked. An alias is left
+      # out: Claude Code reads one in this list as a whole family of models.
+      local setting value session_models=()
+      for setting in CG_SESSION_MODEL $CG_TIER_VARS; do
+        value="${!setting:-}"
+        if [[ -n $value ]] && ! cg_tier_alias "${value%%\[*}"; then session_models+=("$value"); fi
+      done
+      python3 "$repo/scripts/model-settings.py" "$CG_MODELS_FILE" ${session_models[@]+"${session_models[@]}"} ||
+        { cg_err "could not add the model table ($CG_MODELS_FILE) to the settings; rebuild it with: claude-go-ctl models"; return 1; }
+    else
+      cat
+    fi
 }
 
 cg_uuid() {

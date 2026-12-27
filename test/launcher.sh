@@ -134,6 +134,18 @@ check "claude gets config/claude-settings.json via --settings, auto mode disable
 import json, sys
 settings = json.load(open(sys.argv[1]))
 sys.exit(settings["permissions"]["disableAutoMode"] != "disable")' "$settings"
+check "/model is limited to the models the table enables and the session's own, and the picker lists the enabled ones" python3 -c '
+import json, sys
+settings = json.load(open(sys.argv[1]))
+allowed, picker = settings["availableModels"], settings["modelPicker"]
+rows = [row["model"] for row in picker["options"]]
+sys.exit(not ({"glm-5.3", "kimi-k3.1-pro", "hy4-flash"} <= set(allowed) and "beam-contributor" not in allowed
+              and picker["replaceBuiltInOptions"] is True and "glm-5.3" in rows and "beam-contributor" not in rows))' "$settings"
+run "$here/bin/claude-go" --model 'glm-5.3[1m]' -p hi >/dev/null 2>&1
+check "a --model with a suffix is in the list as typed, so Claude Code does not replace it" python3 -c '
+import json, sys
+sys.exit("glm-5.3[1m]" not in json.load(open(sys.argv[1]))["availableModels"])' "$settings"
+run "$here/bin/claude-go" -p hi >/dev/null 2>&1
 helper="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["apiKeyHelper"])' "$settings")"
 check "apiKeyHelper runs lib/go-key.sh on the env file (got: $helper)" test "$helper" = "'$here/lib/go-key.sh' '$env_file'"
 check "apiKeyHelper, run by /bin/sh as Claude Code does, prints the key and nothing else" \
@@ -226,8 +238,23 @@ refused "a tier set to opusplan is refused: that alias is for --model" "opusplan
 for model in best fable; do
   refused "--model $model is refused as a Claude model" "names a Claude model" "$here/bin/claude-go" -p hi --model "$model"
 done
+refused "a tier set to another tier's name is refused: Go has no model of that name" "sonnet (CLAUDE_GO_HAIKU_MODEL) names a tier" \
+  env CLAUDE_GO_HAIKU_MODEL=sonnet "$here/bin/claude-go" -p hi
 out="$(run env CLAUDE_GO_MODEL=opus CLAUDE_GO_HAIKU_MODEL='glm-5.3-flash[1m]' "$here/bin/claude-go" -p hi 2>&1)"
-check "a tier alias and a [1m] suffix are accepted" grep -qF 'claude args: [-p][hi]' <<<"$out"
+check "an alias as the startup model and a [1m] suffix on a tier are accepted" grep -qF 'claude args: [-p][hi]' <<<"$out"
+check "...and /model's list holds the tier's value as set, and no alias (one would allow a whole family)" python3 -c '
+import json, sys
+allowed = json.load(open(sys.argv[1]))["availableModels"]
+sys.exit("glm-5.3-flash[1m]" not in allowed or "opus" in allowed)' "$work/home/claude-settings.json"
+cp "$table" "$work/table.before"
+printf 'pair\tyes\tnote\npair-free\tno\tfree tier; disabled\n' >>"$table"
+run "$here/bin/claude-go" -p hi >/dev/null 2>&1
+check "an enabled model whose id begins a disabled model's id is left out of /model: Claude Code matches by prefix" python3 -c '
+import json, sys
+settings = json.load(open(sys.argv[1]))
+rows = [row["model"] for row in settings["modelPicker"]["options"]]
+sys.exit("pair" in settings["availableModels"] or "pair" in rows or "glm-5.3" not in rows)' "$work/home/claude-settings.json"
+cp "$work/table.before" "$table"
 out="$(run "$here/bin/claude-go" -p hi --model kimi-k3.1-pro 2>&1)"
 check "an enabled --model passes through" grep -qF 'claude args: [-p][hi][--model][kimi-k3.1-pro]' <<<"$out"
 for alias in opusplan default sonnet 'opus[1m]'; do
@@ -259,6 +286,10 @@ rm -f "$table"
 out="$(run env OPENCODE_GO_BASE=http://127.0.0.1:9 "$here/bin/claude-go" -p hi 2>&1)"
 check "an unreachable list and no table: a warning that models are not checked, and claude starts" \
   eval 'ran && grep -q "models this session uses are not checked" <<<"$out" && [[ ! -e $table ]]'
+check "...and with no table, /model is not limited" python3 -c '
+import json, sys
+settings = json.load(open(sys.argv[1]))
+sys.exit("availableModels" in settings or "modelPicker" in settings)' "$settings"
 mkdir -p "$work/state-file"; : >"$work/state-file/claude-go"
 out="$(run env XDG_STATE_HOME="$work/state-file" "$here/bin/claude-go" -p hi 2>&1)"
 check "a state directory that cannot be written: one message naming it and the cause, and claude starts" \

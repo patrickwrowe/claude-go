@@ -29,7 +29,7 @@ chmod 600 "$work/config/claude-go/env"
 # Claude Code) leaks in, against a fresh test/mock_go.py. $REPO_SETUP /
 # $HOME_SETUP run first, in the repo / with HOME set; $FAKE_TOOL makes the model
 # ask for that tool call (MOCK_TOOL in test/mock_go.py); the array turn_env adds
-# NAME=value pairs to claude-go's environment.
+# NAME=value pairs to claude-go's environment; $TURN_PROMPT replaces the prompt.
 # Sets $case_dir, $log (requests the mock saw) and $init (the session's
 # permission mode, from Claude Code's stream-json init message).
 case_n=0
@@ -53,7 +53,7 @@ turn() {
     XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" \
     CLAUDE_GO_CLAUDE_BIN="$CLAUDE_BIN" CLAUDE_GO_QUIET=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     ${turn_env[@]+"${turn_env[@]}"} \
-    "$here/bin/claude-go" -p "go" \
+    "$here/bin/claude-go" -p "${TURN_PROMPT:-go}" \
       --output-format stream-json --verbose "$@" </dev/null >"$case_dir/out.jsonl" 2>"$case_dir/err.txt")
   kill "$mock_pid" 2>/dev/null; wait "$mock_pid" 2>/dev/null
   init="$(python3 -c '

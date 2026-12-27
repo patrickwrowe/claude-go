@@ -22,6 +22,7 @@
       "Edit(/@CG_REPO@/bin/**)",
       "Edit(/@CG_REPO@/lib/**)",
       "Edit(/@CG_REPO@/config/**)",
+      "Edit(/@CG_REPO@/scripts/**)",
       "Edit(/@CG_REPO@/claude/**)"
     ]
   },
@@ -41,7 +42,7 @@
       "denyRead": ["@CG_ENV_FILE@"],
       "denyWrite": [
         "~/.claude", "@CLAUDE_CONFIG_DIR@", "@CG_ENV_FILE@",
-        "@CG_REPO@/bin", "@CG_REPO@/lib", "@CG_REPO@/config", "@CG_REPO@/claude"
+        "@CG_REPO@/bin", "@CG_REPO@/lib", "@CG_REPO@/config", "@CG_REPO@/scripts", "@CG_REPO@/claude"
       ]
     }
   },

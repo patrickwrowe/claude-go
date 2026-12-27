@@ -4,8 +4,9 @@
 # the path, the key (the Go key from the env file, sent by apiKeyHelper, and
 # never an inherited Anthropic token, on a POST or a GET or HEAD), the model
 # of the tier or of --model, and the headers (CLAUDE_GO_CUSTOM_HEADERS, but not
-# an inherited ANTHROPIC_CUSTOM_HEADERS). Then that a command the session runs
-# does not get the key in its environment. Needs `claude` and python3; see
+# an inherited ANTHROPIC_CUSTOM_HEADERS). Then that /model inside a session
+# refuses a disabled model, and that a command the session runs does not get
+# the key in its environment. Needs `claude` and python3; see
 # test/claude_harness.sh.
 #
 # Usage: test/direct.sh
@@ -66,6 +67,23 @@ sent="$(models_sent)"
 check "--model sonnet sends the sonnet tier's model (sent: $sent)" \
   requests_hold '"minimax-m3" in models and models <= {"minimax-m3", "hy4-flash"}'
 turn_env=()
+
+echo "== /model inside a session"
+# What Claude Code answered to the last turn's prompt.
+turn_result() { python3 -c '
+import json, sys
+for line in open(sys.argv[1]):
+    try: message = json.loads(line)
+    except ValueError: continue
+    if message.get("type") == "result": print(message.get("result"))' "$case_dir/out.jsonl"; }
+# The enabled model comes first: if Claude Code rewords its answer, this check fails, and the
+# refusal below cannot pass for that reason.
+TURN_PROMPT="/model kimi-k3.1-pro" turn
+check "/model <an enabled model> switches to it" grep -qF 'Set model to `kimi-k3.1-pro`' <<<"$(turn_result)"
+TURN_PROMPT="/model beam-contributor" turn
+answer="$(turn_result)"
+check "/model <a model that trains on requests> is refused, and no request names it (answer: $answer)" \
+  eval '[[ -n $answer && $answer != *"Set model to"* ]] && ! grep -q beam-contributor "$log"'
 
 echo "== a command the session runs does not get the key"
 FAKE_TOOL='{"name": "Bash", "input": {"command": "env", "description": "print the environment"}}' turn --allowedTools 'Bash(env)'

@@ -62,10 +62,11 @@ claude-go -p "summarize this repo"      # headless
 claude-go --resume                      # resume an earlier claude-go session
 ```
 
-Every argument is passed to `claude`. Inside a session, `/model opus`, `/model sonnet` and
-`/model haiku` switch between the three tier models, and `/model <id>` switches to any other
-model. claude-go checks models only when a session starts, so pick an id that
-`claude-go-ctl models` does not mark `[disabled]`.
+Every argument is passed to `claude`. Inside a session, `/model` lists the models that the
+model table enables, each with its Go allowance and data-retention note. `/model opus`,
+`/model sonnet` and `/model haiku` switch between the three tier models, and `/model <id>`
+switches to any other enabled model. Claude Code refuses an id that the list does not allow
+(see Guardrails).
 
 | command | what it does |
 |---|---|
@@ -115,9 +116,11 @@ marks it as training on requests or as free tier (which Go serves to OpenCode on
 Go's list does not say whether it trains on requests. A disabled model cannot be enabled.
 Without this check a typo or a retired model would only surface when that tier is first used,
 and for the haiku tier that happens out of sight, in background work. The aliases `opus`,
-`sonnet` and `haiku`, and for `--model` also `opusplan` and `default`, resolve through the
-tiers and are accepted, as is a `[1m]` suffix. `best` and `fable` name Claude models that the
-tiers do not map, and are refused.
+`sonnet` and `haiku` resolve through the tiers, so `CLAUDE_GO_MODEL`,
+`CLAUDE_GO_SUBAGENT_MODEL` and `--model` accept them, and `--model` also accepts `opusplan`
+and `default`. Each of the three tier settings must name a model, because Claude Code sends
+its value to Go as it is. A `[1m]` suffix is accepted. `best` and `fable` name Claude models
+that the tiers do not map, and are refused.
 
 When there is no table yet, when it is more than a day old, or when a model is missing from
 it, `claude-go` fetches Go's public model list (`<base>/v1/models`, no key sent) once and
@@ -148,7 +151,7 @@ without sharing, create an empty `~/.claude-go/CLAUDE.md`.
 The linked files are shared, so a claude-go session could change instructions and skills that
 your subscription sessions trust. To prevent that, `config/claude-settings.json` denies writes
 to `~/.claude`, to claude-go's Claude Code settings, `CLAUDE.md`, `skills/`, `agents/` and
-`commands/`, and to this checkout's `bin/`, `lib/`, `config/` and `claude/`. It also denies
+`commands/`, and to this checkout's `bin/`, `lib/`, `config/`, `scripts/` and `claude/`. It also denies
 the model's file tools (Read, Edit and Write) access to the key file. Claude Code itself only
 asks before some of these writes, so a person could still approve one, but a deny rule cannot
 be approved. To change these files, edit them outside claude-go.
@@ -199,6 +202,19 @@ switch these back. Claude Code keeps only the last `--settings` it is given, so 
 refuses one of your own, which would drop the guardrails. Put personal settings in
 `~/.claude-go/settings.json`, and to change a guardrail, edit the file in your clone.
 
+- **`/model` is limited to the enabled models** (`availableModels`, `modelPicker`).
+  `claude-go` writes both settings from the model table when a session starts, so the picker
+  shows the enabled Go models in place of Claude Code's own lineup, and a switch to a model
+  that trains on requests is refused. Three limits apply:
+  - Claude Code adds to the list any `availableModels` entry in `~/.claude-go/settings.json`
+    or in a repository's `.claude/settings.json`.
+  - Claude Code reads an entry as a prefix, so a listed `x` also allows `x-free`. `claude-go`
+    therefore leaves an enabled model out of `/model` when a disabled model's id begins with
+    its id and a hyphen. Such a model still works as a tier or with `--model`, and in that
+    session its disabled sibling can be picked.
+  - The list is written when a session starts. After Go adds a model, run
+    `claude-go-ctl models` and start a new session. With no model table (Go's list could not
+    be fetched), `/model` is not limited.
 - **Auto mode is off** (`permissions.disableAutoMode`). Auto mode lets a classifier approve
   tool calls in your place, and Claude Code runs that classifier on the sonnet-tier model,
   which is `CLAUDE_GO_SONNET_MODEL` here. Claude Code 2.1.288 was seen to start `-p` runs in
@@ -223,7 +239,7 @@ Bash runs in Claude Code's sandbox (`sandbox`), which contains the commands you 
 including scripts whose contents Claude Code cannot inspect, such as `npm test`. A sandboxed
 command can write inside the working directory but not elsewhere in your home directory, and
 not to `~/.claude`, claude-go's Claude Code config dir, the key file or this checkout's `bin`,
-`lib`, `config` and `claude`. It cannot read the key file, and it does not see
+`lib`, `config`, `scripts` and `claude`. It cannot read the key file, and it does not see
 `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENCODE_GO_API_KEY` or
 `LITELLM_MASTER_KEY`. Network access needs approval per host; allow hosts with
 `sandbox.network.allowedDomains` in `~/.claude-go/settings.json`.
@@ -396,8 +412,11 @@ notes. Runs started by a push or a pull request never release.
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS=<tokens>` before `claude-go`, which also ends the notice,
   or set `CLAUDE_GO_COMPACT_WINDOW` to compact earlier.
 - **Privacy differs by model.** Models that train on your prompts (the "Contributor"
-  models) and free-tier models are disabled in the model table, and `claude-go` refuses
-  them as a tier or `--model`. `claude-go-ctl models` says which models Go serves with zero
+  models) and free-tier models are disabled in the model table. `claude-go` refuses them as
+  a tier or `--model`, and Claude Code refuses them for `/model` inside a session unless a
+  settings file adds them to `availableModels` (see Guardrails), so look for that key in a
+  repository's `.claude/settings.json` before you trust the folder.
+  `claude-go-ctl models` says which models Go serves with zero
   data retention. Go's privacy table gives the retention period of the others. Check it
   before sending proprietary code.
 
@@ -437,6 +456,7 @@ config/claude-settings.json  guardrails passed to every session with --settings
 claude/plugins/        plugins loaded into every session (claude-go: the mandatory skill;
                        claude-go-guard: destructive commands)
 scripts/models-table.py  Go's model list -> the model table
+scripts/model-settings.py  the model table -> the settings that limit /model
 scripts/lint.sh        shellcheck and actionlint (pixi run lint)
 pixi.toml, pixi.lock   the tools the checks run with
 .github/workflows/     ci.yml (Linux and macOS), release.yml (tags VERSION once CI passes)

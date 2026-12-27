@@ -185,7 +185,7 @@ cmd_doctor() {
     for name in $CG_TIER_VARS; do
       m="${!name:-}"
       [[ -z $m ]] && continue
-      reason="$(cg_model_reason "$m")"
+      reason="$(cg_model_reason "$m" "$name")"
       if [[ -z $reason ]]; then ok "$name $m"; else no "$name=$m $reason"; fi
     done
   fi

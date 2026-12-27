@@ -13,6 +13,25 @@ below as the release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- Inside a session, `/model` lists the models that the model table enables, each with its Go
+  allowance and data-retention note, in place of Claude Code's lineup of Claude models.
+  `/model <id>` refuses an id that the list does not allow. Before, a session could switch to
+  a model that trains on requests. `claude-go` sets this with Claude Code's `availableModels`
+  and `modelPicker` settings. The README's Guardrails section states the three limits: other
+  settings files can add to the list, Claude Code matches an entry as a prefix, and the list
+  is written when a session starts.
+- The settings deny the model's file tools and sandboxed commands writes to this checkout's
+  `scripts/` folder, as they do for `bin/`, `lib/`, `config/` and `claude/`.
+
+### Fixed
+
+- A tier setting (`CLAUDE_GO_OPUS_MODEL`, `CLAUDE_GO_SONNET_MODEL` or `CLAUDE_GO_HAIKU_MODEL`)
+  that names another tier, such as `CLAUDE_GO_HAIKU_MODEL=sonnet`, is refused at launch and
+  reported by `claude-go-ctl doctor`. `claude-go` used to accept it, and Go then refused every
+  request of that tier, because Go has no model named `sonnet`. Set each tier to a model id.
+
 ## [0.2.0] - 2026-12-16
 
 The first tagged release. 0.1.0 was the untagged state of `main` up to 2026-11-01. This

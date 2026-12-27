@@ -101,7 +101,7 @@ unusable_models() {
   local where model reason
   while read -r where model; do
     [[ -n $where ]] || continue
-    reason="$(cg_model_reason "$model")"
+    reason="$(cg_model_reason "$model" "$where")"
     if [[ -n $reason ]]; then printf '%s (%s) %s\n' "$model" "$where" "$reason"; fi
   done <<<"$checks"
 }
